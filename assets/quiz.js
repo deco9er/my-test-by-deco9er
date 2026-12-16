@@ -545,7 +545,13 @@ function content(parent, parts, description, canZoom=true) {
         const element=add(parent,"div",null,"content-part");
         const refresh=()=>{
             element.replaceChildren();
-            if (part.text) add(element,"div",part.text,part.recognized ? "content ocr-text" : "content");
+            if (part.text) {
+                const block=add(element,"div",part.runs ? null : part.text,part.recognized ? "content ocr-text" : "content");
+                for (const run of part.runs || []) {
+                    if (run.position) add(block,run.position==="super" ? "sup" : "sub",run.text);
+                    else block.append(document.createTextNode(run.text));
+                }
+            }
             if (!part.image || part.recognized) return;
             const figure=add(element,"figure",null,"content inline-figure");
             const image=add(figure,"img");

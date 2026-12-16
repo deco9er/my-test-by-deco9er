@@ -2,7 +2,7 @@
 
 let ocrBundleReady;
 const ocrViews=new WeakMap();
-const ocrCacheName="mytest-ocr-v3";
+const ocrCacheName="mytest-ocr-v4";
 let ocrCache={};
 try {ocrCache=JSON.parse(localStorage.getItem(ocrCacheName) || "{}") || {};} catch {}
 
@@ -96,7 +96,7 @@ async function rasterGray(part) {
     const image=new Image();
     image.src=part.image;
     await image.decode();
-    const scale=Math.min(1.75,1080/Math.max(image.width,image.height));
+    const scale=Math.min(image.height<55 ? 2.4 : 1.75,1080/Math.max(image.width,image.height));
     const canvas=document.createElement("canvas");
     canvas.width=Math.max(1,Math.round(image.width*scale));
     canvas.height=Math.max(1,Math.round(image.height*scale));
@@ -114,10 +114,25 @@ async function rasterGray(part) {
     return pgm.buffer;
 }
 
+function readableRasterText({text,confidence}) {
+    const clean=text.trim().replace(/([^\n])\n(?!\n)/g,"$1 ").replace(/[ \t]+/g," ");
+    // Text OCR is not a math layout parser. Keep equations and their raster glyphs.
+    if (/[=<>+±×÷∑∫√→←↑↓↔⇒⇐⇔^_]|\d[₀-₉⁰-⁹²³]|\b[A-Za-z]\d+\b/u.test(clean)) return "";
+    const words=clean.match(/[\p{L}]{2,}/gu) || [];
+    const mixed=words.some(word=>/[a-z]/i.test(word) && /[а-яё]/i.test(word));
+    if (mixed) return "";
+    const prose=confidence>=72 && words.length>=3 && words.join("").length>=12;
+    const label=confidence>=78 &&
+        /^(?:[A-Za-z]{3,}(?:[ '’-][A-Za-z]{2,}){0,3}|[А-ЯЁа-яё]{4,}(?:[ -][А-ЯЁа-яё]{2,}){0,3})[:.?!]?$/u.test(clean);
+    return prose || label ? clean : "";
+}
+
 async function recognizeTest(test,file,signal) {
     if (!globalThis.Worker || !globalThis.DecompressionStream) return;
     function candidates(parts) {
-        return parts.some(p=>p.text) ? [] : parts.filter(p=>p.scan);
+        const existing=parts.map(part=>part.text || "").join(" ").trim();
+        const numberedLabel=/^(?:(?:вопрос|задание|question|exercise|task)\s*)?\d+[.)]?$/iu.test(existing);
+        return /\p{L}/u.test(existing) && !numberedLabel ? [] : parts.filter(p=>p.scan);
     }
     const scans=[...new Set([
         ...test.questions.flatMap(q=>candidates(q.question)),
@@ -171,12 +186,7 @@ async function recognizeTest(test,file,signal) {
                     const image=await rasterGray(part);
                     if (signal.aborted) break;
                     const result=await exchange({image},[image]);
-                    const text=result.text.trim().replace(/([^\n])\n(?!\n)/g,"$1 ").replace(/[ \t]+/g," ");
-                    const words=text.match(/[\p{L}]{2,}/gu) || [];
-                    const prose=result.confidence>=72 && words.length>=3 && words.join("").length>=12;
-                    const label=result.confidence>=78 &&
-                        /^[А-ЯЁ][а-яё]{3,}(?:[ -][А-Яа-яЁё]{2,}){0,3}[:.]?$/iu.test(text);
-                    results[index]=prose || label ? text : "";
+                    results[index]=readableRasterText(result);
                     displayOcr(part,results[index]);
                 } catch {
                     if (signal.aborted) break;

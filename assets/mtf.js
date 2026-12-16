@@ -48,19 +48,53 @@ function rtfImage(kind, data) {
     return sourceImage(hexBytes(hex));
 }
 
+const symbolGlyphs = new Map([
+    ...Array.from("ABGDEZHQIKLMNXOPRSTUFCYW", (letter,i)=>[letter,"ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ"[i]]),
+    ...Array.from("abgdezhqiklmnxoprstufcyw", (letter,i)=>[letter,"αβγδεζηθικλμνξοπρστυφχψω"[i]]),
+    ["J","ϑ"],["j","ϕ"],["V","ς"],["v","ϖ"],["*","∗"],["-","−"],
+    [0xA3,"≤"],[0xAB,"↔"],[0xAC,"←"],[0xAD,"↑"],[0xAE,"→"],[0xAF,"↓"],
+    [0xB0,"°"],[0xB1,"±"],[0xB3,"≥"],[0xB4,"×"],[0xB8,"÷"],[0xB9,"≠"],
+    [0xBA,"≡"],[0xBB,"≈"],[0xBC,"…"],[0xD6,"√"],[0xDB,"⇔"],[0xDC,"⇐"],
+    [0xDD,"⇑"],[0xDE,"⇒"],[0xDF,"⇓"]
+]);
+
 function rtfContent(rtf) {
     const parts=[];
-    let plain="";
-    const flush=()=>{ if (plain.trim()) parts.push({text:plain.trim()}); plain=""; };
-    let state={hide:false, uc:1, page:1251, position:""};
+    let runs=[];
+    const flush=()=>{
+        if (!runs.length) return;
+        runs[0].text=runs[0].text.trimStart();
+        runs.at(-1).text=runs.at(-1).text.trimEnd();
+        const text=runs.map(run=>run.text).join("").trim();
+        if (text) parts.push(runs.some(run=>run.position) ? {text,runs:runs.filter(run=>run.text)} : {text});
+        runs=[];
+    };
+    const fonts=new Map();
+    const symbolFonts=new Set();
+    for (const match of rtf.matchAll(/\{\\f(\d+)\b[^{};]*?\\fcharset(\d+)\b([^;{}]*);/g)) {
+        const font=Number(match[1]);
+        fonts.set(font,Number(match[2]));
+        if (Number(match[2])===2 && /\bSymbol\b/i.test(match[3])) symbolFonts.add(font);
+    }
+    const defaultFont=Number(rtf.match(/\\deff(\d+)/)?.[1] || 0);
+    let state={hide:false, uc:1, page:1252, position:"", font:defaultFont};
     const stack=[];
     let fallback=0;
     const skipDest=new Set(["fonttbl","colortbl","stylesheet","info","object","pict","objdata","filetbl","listtable","listoverridetable","generator"]);
-    const subs="₀₁₂₃₄₅₆₇₈₉", sups="⁰¹²³⁴⁵⁶⁷⁸⁹";
+    function readGlyph(value,isByte=false) {
+        const charset=fonts.get(state.font);
+        if (symbolFonts.has(state.font)) return symbolGlyphs.get(isByte && value<128 ? String.fromCharCode(value) : value)
+            ?? (isByte ? String.fromCharCode(value) : value);
+        if (!isByte) return value;
+        const decoder=charset===204 || charset!==0 && state.page===1251 ? cp1251 : latin;
+        return decoder.decode(Uint8Array.of(value));
+    }
     function write(value) {
         if (state.hide) return;
         if (fallback) {fallback--;return;}
-        plain += state.position ? value.replace(/[0-9]/g, n=>(state.position==="super" ? sups : subs)[n]) : value;
+        const prior=runs.at(-1);
+        if (prior?.position===state.position) prior.text+=value;
+        else runs.push({text:value,position:state.position});
     }
     const embedded=[];
     const source=rtf.replace(/\{\\(?:\*\\)?(objdata|pict)\b([^{}]*)\}/gi,(_,kind,data)=>{
@@ -74,14 +108,26 @@ function rtfContent(rtf) {
         else if (word==="mtfimage") {flush();parts.push({image:embedded[Number(num)],scan:true});}
         else if (word && skipDest.has(word) || symbol==="*") state.hide=true;
         else if (state.hide) continue;
-        else if (hex) write((state.page===1252 ? latin : cp1251).decode(Uint8Array.of(parseInt(hex,16))));
-        else if (letter) write(letter);
+        else if (hex) write(readGlyph(parseInt(hex,16),true));
+        else if (letter) write(readGlyph(letter));
         else if (symbol) write(({"~":" ","_":"‑","-":""})[symbol] ?? symbol);
-        else if (word==="u") {fallback=0;write(String.fromCharCode(Number(num)&65535));fallback=state.uc;}
+        else if (word==="u") {
+            fallback=0;
+            const code=Number(num)&65535;
+            const glyph=symbolFonts.has(state.font) && code>=0xf020 && code<=0xf0ff
+                ? symbolGlyphs.get(code-0xf000) : undefined;
+            write(glyph ?? String.fromCharCode(code));
+            fallback=state.uc;
+        }
         else if (word==="uc") state.uc=Number(num);
         else if (word==="ansicpg") state.page=Number(num);
+        else if (word==="f") state.font=Number(num);
         else if (word==="super" || word==="sub") state.position=word;
-        else if (word==="nosupersub" || word==="plain") state.position="";
+        else if (word==="up" || word==="dn") state.position=num==="0" ? "" : word==="up" ? "super" : "sub";
+        else if (word==="nosupersub" || word==="plain") {
+            state.position="";
+            if (word==="plain") state.font=defaultFont;
+        }
         else if (word==="par" || word==="line") write("\n");
         else if (word==="tab") write("\t");
         else if (word==="emdash" || word==="endash") write(word==="emdash" ? "—" : "–");
