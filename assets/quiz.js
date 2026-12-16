@@ -700,6 +700,88 @@ function finishAttempt(test,answers) {
     showResult(test,graded);
 }
 
+function submittedAnswer(parent,q,answer) {
+    const section=add(parent,"section",null,"submitted-answer");
+    add(section,"h3","Ваш ответ");
+    if (answer===null) {
+        add(section,"p","Без ответа","muted");
+    } else if (q.values) {
+        add(section,"p",answer,"answer-value");
+    } else if (q.order) {
+        const list=add(section,"ol",null,"review-list");
+        q.prompts.map((parts,i)=>({parts,position:answer[i]}))
+            .sort((a,b)=>a.position-b.position).forEach(({parts},i)=>{
+                const row=add(list,"li",null,"review-row");
+                add(row,"span",String(i+1),"review-number");
+                content(add(row,"div",null,"review-content"),parts,"Элемент "+(i+1));
+            });
+    } else if (q.prompts) {
+        const table=add(section,"table",null,"pair-table");
+        const header=add(add(table,"thead"),"tr");
+        add(header,"th","Элемент").scope="col";
+        add(header,"th","Выбранный ответ").scope="col";
+        const body=add(table,"tbody");
+        q.prompts.forEach((parts,i)=>{
+            const row=add(body,"tr");
+            content(add(row,"td"),parts,"Элемент "+(i+1));
+            content(add(row,"td"),q.targets[answer[i]],"Выбранный ответ к элементу "+(i+1));
+        });
+    } else {
+        const list=add(section,"ul",null,"review-list");
+        answer.forEach(i=>{
+            const row=add(list,"li",null,"review-row");
+            add(row,"span",String(i+1),"review-number");
+            content(add(row,"div",null,"review-content"),q.choices[i].content,"Вариант "+(i+1));
+        });
+    }
+}
+
+function reviewResults(parent,test,answers,results) {
+    const section=add(parent,"section",null,"result-review");
+    const title=add(section,"h2","Разбор ответов");
+    title.id="review-title";
+    section.setAttribute("aria-labelledby",title.id);
+    const filters=add(section,"div",null,"result-filters");
+    filters.setAttribute("role","group");
+    filters.setAttribute("aria-label","Фильтр ответов");
+    const empty=add(section,"p","В этой категории нет заданий.","muted");
+    empty.setAttribute("role","status");
+    empty.hidden=true;
+    const labels={correct:"Верно",wrong:"Ошибка",skipped:"Без ответа"};
+    const items=results.map((ok,i)=>{
+        const answer=validAnswer(test.questions[i],answers[i]) ? answers[i] : null;
+        const status=answer===null ? "skipped" : ok ? "correct" : "wrong";
+        const details=add(section,"details",null,"result-item");
+        const summary=add(details,"summary");
+        add(summary,"span","Задание "+(i+1));
+        add(summary,"span",labels[status],"result-status "+status);
+        details.addEventListener("toggle",()=>{
+            if (!details.open || details.querySelector(".review-card")) return;
+            const q=test.questions[i];
+            const review=add(details,"div",null,"review-card");
+            content(add(review,"div",null,"question-content"),q.question,"Условие задания "+(i+1));
+            submittedAnswer(review,q,answer);
+            answerPanel(review,q);
+            originalAction(review,allQuestionParts(q));
+        });
+        return {details,status};
+    });
+
+    const selectors=[
+        ["all","Все"],["correct","Правильные"],["wrong","Неправильные"],["skipped","Без ответа"]
+    ];
+    for (const [type,label] of selectors) {
+        const count=type==="all" ? items.length : items.filter(item=>item.status===type).length;
+        if (type==="skipped" && !count) continue;
+        const filter=button(filters,label+" · "+count,()=>{
+            for (const other of filters.children) other.setAttribute("aria-pressed",String(other===filter));
+            for (const item of items) item.details.hidden=type!=="all" && item.status!==type;
+            empty.hidden=count!==0;
+        });
+        filter.setAttribute("aria-pressed",String(type==="all"));
+    }
+}
+
 function showResult(test, answers) {
     const results = test.questions.map((q,i) => {
         if (q.values) {
@@ -740,15 +822,7 @@ function showResult(test, answers) {
             ? [earned+scores[i],max+(q.points ?? 1)] : [earned,max],[0,0]);
         add(card,"p",group.name+" — "+totals.join(" / "),"muted");
     }
-    results.forEach((ok,i) => {
-        const details = add(card,"details");
-        add(details,"summary","Задание "+(i+1)+" · "+(ok ? "верно" : "ошибка"),ok ? "good" : "alert");
-        const q=test.questions[i];
-        const review=add(details,"div",null,"review-card");
-        content(add(review,"div",null,"question-content"),q.question,"Условие задания "+(i+1));
-        answerPanel(review,q);
-        originalAction(review,allQuestionParts(q));
-    });
+    reviewResults(app,test,answers,results);
     const controls = add(app,"div",null,"actions");
     button(controls,"К декодированному тесту",()=>showDecoded(test.original || test));
     button(controls,"Пройти заново",() => startTest(test.original || test),"primary");

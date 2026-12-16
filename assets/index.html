@@ -114,6 +114,25 @@ legend {font-size:.92rem;font-weight:650;margin-bottom:8px}
 .custom {display:flex;align-items:center;justify-content:space-between;gap:10px}
 .custom input {min-height:44px;width:55px;cursor:pointer}
 .shuffle {display:flex;align-items:center;gap:8px;margin:12px 0;padding:8px 0;min-height:44px;cursor:pointer}
+ .result-review {margin-top:24px}
+.result-filters {display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.result-filters button {min-height:44px;padding:8px 11px;font-size:.84rem}
+.result-filters button[aria-pressed=true] {border-color:var(--primary);background:var(--primary-container);color:var(--on-primary-container)}
+.result-item {background:var(--surface-container);border-radius:16px;padding:0;overflow:hidden}
+.result-item[hidden] {display:none}
+.result-item summary {display:flex;justify-content:space-between;align-items:center;gap:8px;list-style:none;padding:13px 15px;cursor:pointer}
+.result-item summary::-webkit-details-marker {display:none}
+.result-item summary::after {content:"▾";color:var(--muted)}
+.result-item[open] summary::after {content:"▴"}
+.result-item summary > span:first-child {flex:1}
+.result-status {font-size:.82rem;font-weight:650}
+.result-status.correct {color:var(--success)}
+.result-status.wrong {color:var(--error)}
+.result-status.skipped {color:var(--muted)}
+.result-item .review-card {padding:2px 15px 15px}
+.submitted-answer {margin-top:16px}
+.submitted-answer h3 {margin:0 0 8px;font-size:.92rem;color:var(--muted)}
+.submitted-answer .answer-value {color:var(--on-surface)}
 </style>
 </head>
 <body>
