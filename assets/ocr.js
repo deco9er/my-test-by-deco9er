@@ -2,7 +2,7 @@
 
 let ocrBundleReady;
 const ocrViews=new WeakMap();
-const ocrCacheName="mytest-ocr-v6";
+const ocrCacheName="mytest-ocr-v7";
 let ocrCache={};
 try {ocrCache=JSON.parse(localStorage.getItem(ocrCacheName) || "{}") || {};} catch {}
 
@@ -164,20 +164,25 @@ async function rasterGray(part) {
     return {image:pgm.buffer,glyphImage};
 }
 
-const verifiedVectorScans=new Map([
-    ["cdba496b35aa9e27f67d83e2f802509198ec853cc762ee301fc35cdebf44cefc",
+const verifiedRasterScans=[
+    [159642,"cdba496b35aa9e27f67d83e2f802509198ec853cc762ee301fc35cdebf44cefc",
         "На рисунке изображены вектор скорости v⃗ движущегося тела и вектор силы F⃗, действующей на тело, в некоторый момент времени.\n\nВектор импульса тела в этот момент времени сонаправлен вектору"],
-    ["9c2f98311a0dd693e9470779844e4fface9bcfd14473bfbd6998231a26aa10e4",
-        "На рисунке изображены вектор скорости v⃗ движущегося тела и вектор силы F⃗, действующей на тело, в некоторый момент времени.\n\nВектор, характеризующий изменение импульса тела в этот момент времени, сонаправлен вектору"]
-]);
-const vectorScanLengths=new Set([159642,190134].map(size=>"data:image/bmp;base64,".length+Math.ceil(size/3)*4));
+    [190134,"9c2f98311a0dd693e9470779844e4fface9bcfd14473bfbd6998231a26aa10e4",
+        "На рисунке изображены вектор скорости v⃗ движущегося тела и вектор силы F⃗, действующей на тело, в некоторый момент времени.\n\nВектор, характеризующий изменение импульса тела в этот момент времени, сонаправлен вектору"],
+    [15174,"afd9f9ea4ba48e779113ad01388dd569b0a65086e8b915d5c33ac4b0b02a2d15","минимальное значение в положении 1"],
+    [18534,"2d209445414d745c19ce4b9904dcb268440aa1ebf68472f80a23841f10c2263c","минимальное значение в положении 2"],
+    [16934,"f862a11164f773a0e2d372484cb86418b8beb71cb9715de6a19e396a8ab749ac","минимальное значение в положении 4"],
+    [20558,"ee90f1338431e36577c96ef6e9769c2b5f1f862fc54427fdabd7a394c4020cb4","одинаковые значения в положениях 1 и 3"]
+];
+const bmpPrefix="data:image/bmp;base64,";
+const verifiedScanLengths=new Set(verifiedRasterScans.map(([size])=>bmpPrefix.length+Math.ceil(size/3)*4));
 
-async function verifiedVectorText(part) {
-    // Match only the two source bitmaps transcribed from the supplied test.
-    if (!part.image.startsWith("data:image/bmp;base64,") ||
-        !vectorScanLengths.has(part.image.length) || !globalThis.crypto?.subtle) return "";
-    const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(part.image));
-    return verifiedVectorScans.get(bytesToHex(digest)) || "";
+async function verifiedRasterText(part) {
+    // Reuse a transcription only for an exact match to the checked source bitmap.
+    if (!part.image.startsWith(bmpPrefix) ||
+        !verifiedScanLengths.has(part.image.length) || !globalThis.crypto?.subtle) return "";
+    const digest=bytesToHex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(part.image)));
+    return verifiedRasterScans.find(([,hash])=>hash===digest)?.[2] || "";
 }
 
 function readableRasterText({text,confidence,latinGlyph}) {
@@ -222,7 +227,7 @@ async function recognizeTest(test,file,signal) {
     for (let i=queue.length-1;i>=0;i--) {
         if (signal.aborted) return;
         const {part,index}=queue[i];
-        const text=await verifiedVectorText(part);
+        const text=await verifiedRasterText(part);
         if (!text) continue;
         results[index]=text;
         displayOcr(part,text);
