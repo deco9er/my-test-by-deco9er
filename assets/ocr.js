@@ -2,7 +2,7 @@
 
 let ocrBundleReady;
 const ocrViews=new WeakMap();
-const ocrCacheName="mytest-ocr-v4";
+const ocrCacheName="mytest-ocr-v5";
 let ocrCache={};
 try {ocrCache=JSON.parse(localStorage.getItem(ocrCacheName) || "{}") || {};} catch {}
 
@@ -66,6 +66,7 @@ function ocrPriority(part) {
 function ocrWorker() {
     let core;
     let api;
+    let latinGlyphApi;
     self.onmessage=async ({data})=>{
         try {
             if (data.models) {
@@ -85,7 +86,24 @@ function ocrWorker() {
             if (api.SetImageFile(1,0)===1) throw Error("Не удалось прочитать изображение.");
             api.Recognize(null);
             const text=api.GetUTF8Text(), confidence=api.MeanTextConf();
-            self.postMessage({text,confidence});
+            let latinGlyph="";
+            if (data.glyphImage && /^[\p{L}|!]*$/u.test(text.trim())) {
+                if (!latinGlyphApi) {
+                    const candidate=new core.TessBaseAPI();
+                    if (candidate.Init(null,"eng",1,undefined)===0) {
+                        candidate.SetPageSegMode(10);
+                        candidate.SetVariable("tessedit_char_whitelist","ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+                        latinGlyphApi=candidate;
+                    } else candidate.End();
+                }
+                core.FS.writeFile("/input",new Uint8Array(data.glyphImage));
+                if (latinGlyphApi && latinGlyphApi.SetImageFile(1,0)===0) {
+                    latinGlyphApi.Recognize(null);
+                    const guess=latinGlyphApi.GetUTF8Text().trim();
+                    if (/^[A-Za-z]$/.test(guess) && latinGlyphApi.MeanTextConf()>=80) latinGlyph=guess;
+                }
+            }
+            self.postMessage({text,confidence,latinGlyph});
         } catch(error) {
             self.postMessage({error:error.message});
         }
@@ -108,13 +126,42 @@ async function rasterGray(part) {
     const header=new TextEncoder().encode("P5\n"+canvas.width+" "+canvas.height+"\n255\n");
     const pgm=new Uint8Array(header.length+rgba.length/4);
     pgm.set(header);
-    for(let i=0,p=header.length;i<rgba.length;i+=4,p++) {
-        pgm[p]=(rgba[i]*77+rgba[i+1]*150+rgba[i+2]*29)>>8;
+    const columns=new Uint8Array(canvas.width);
+    let left=canvas.width,right=-1,top=canvas.height,bottom=-1;
+    for(let i=0,p=0;i<rgba.length;i+=4,p++) {
+        const gray=(rgba[i]*77+rgba[i+1]*150+rgba[i+2]*29)>>8;
+        pgm[header.length+p]=gray;
+        if (gray>=135) continue;
+        const x=p%canvas.width,y=Math.floor(p/canvas.width);
+        columns[x]=1;
+        left=Math.min(left,x);
+        right=Math.max(right,x);
+        top=Math.min(top,y);
+        bottom=Math.max(bottom,y);
     }
-    return pgm.buffer;
+    const inkHeight=bottom-top+1,inkWidth=right-left+1;
+    let bands=0;
+    for(let x=left;x<=right;x++) if(columns[x] && !columns[x-1]) bands++;
+    let glyphImage;
+    if (bands===1 && inkHeight>=13 && inkWidth>=3 && inkWidth/inkHeight<=1.9) {
+        const height=45, width=Math.max(1,Math.round(height*inkWidth/inkHeight)), padding=12;
+        const stride=width+padding*2, rows=height+padding*2;
+        const glyphHeader=new TextEncoder().encode("P5\n"+stride+" "+rows+"\n255\n");
+        const glyph=new Uint8Array(glyphHeader.length+stride*rows);
+        glyph.fill(255);
+        glyph.set(glyphHeader);
+        for(let y=0;y<height;y++) {
+            const from=header.length+(top+Math.floor(y*inkHeight/height))*canvas.width+left;
+            const to=glyphHeader.length+(y+padding)*stride+padding;
+            for(let x=0;x<width;x++) glyph[to+x]=pgm[from+Math.floor(x*inkWidth/width)];
+        }
+        glyphImage=glyph.buffer;
+    }
+    return {image:pgm.buffer,glyphImage};
 }
 
-function readableRasterText({text,confidence}) {
+function readableRasterText({text,confidence,latinGlyph}) {
+    if (latinGlyph) return latinGlyph;
     const clean=text.trim().replace(/([^\n])\n(?!\n)/g,"$1 ").replace(/[ \t]+/g," ");
     // Text OCR is not a math layout parser. Keep equations and their raster glyphs.
     if (/[=<>+±×÷∑∫√→←↑↓↔⇒⇐⇔^_]|\d[₀-₉⁰-⁹²³]|\b[A-Za-z]\d+\b/u.test(clean)) return "";
@@ -183,9 +230,9 @@ async function recognizeTest(test,file,signal) {
             while (!signal.aborted && queue.length) {
                 const {part,index}=nextScan();
                 try {
-                    const image=await rasterGray(part);
+                    const raster=await rasterGray(part);
                     if (signal.aborted) break;
-                    const result=await exchange({image},[image]);
+                    const result=await exchange(raster,raster.glyphImage ? [raster.image,raster.glyphImage] : [raster.image]);
                     results[index]=readableRasterText(result);
                     displayOcr(part,results[index]);
                 } catch {
