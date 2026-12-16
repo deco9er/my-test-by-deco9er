@@ -539,7 +539,7 @@ function showDecoded(test) {
     window.scrollTo(0,0);
 }
 
-function content(parent, parts, description) {
+function content(parent, parts, description, canZoom=true) {
     for (const part of parts) {
         const element=add(parent,"div",null,"content-part");
         const refresh=()=>{
@@ -550,7 +550,7 @@ function content(parent, parts, description) {
             const image=add(figure,"img");
             image.src=part.image;
             image.alt=description;
-            image.onclick=event=>{
+            if (canZoom) image.onclick=event=>{
                 if (parent.closest("label")) event.preventDefault();
                 openZoom(description,[image.cloneNode()]);
             };
@@ -566,6 +566,77 @@ function content(parent, parts, description) {
 function numberFrom(input) {
     const s = input.trim().replace(",",".");
     return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s) ? Number(s) : NaN;
+}
+
+const pickerDialog=document.querySelector("#answerPicker");
+const pickerClose=document.querySelector("#pickerClose");
+const pickerClear=document.querySelector("#pickerClear");
+pickerClose.onclick=()=>pickerDialog.close();
+
+function choiceField(parent,item,j,picked) {
+    const row=add(parent,"div",null,item.order ? "pair pick-order" : "pair pick-match");
+    content(add(row,"div"),item.prompts[j],"Элемент "+(j+1));
+    const input=add(row,"input");
+    input.type="hidden";
+    input.dataset.index=j;
+    const limit=item.order ? item.prompts.length : item.targets.length;
+    input.value=Number.isInteger(picked) && picked>=0 && picked<limit ? picked : "";
+    const trigger=button(row,"",openPicker,"pair-choice");
+    trigger.setAttribute("aria-haspopup","dialog");
+    trigger.setAttribute("aria-controls","answerPicker");
+    refresh();
+
+    function refresh() {
+        trigger.replaceChildren();
+        const value=input.value==="" ? -1 : Number(input.value);
+        trigger.dataset.picked=String(value>=0);
+        const title=item.order ? "Выбрать позицию" : "Выбрать ответ";
+        trigger.setAttribute("aria-label",value<0 ? title : title+", выбран номер "+(value+1));
+        if (value<0) add(trigger,"span",title,"picker-caption");
+        else {
+            add(trigger,"span",String(value+1),"picker-number");
+            if (item.order) add(trigger,"span","Позиция","picker-caption");
+            else content(add(trigger,"div",null,"picker-caption"),
+                item.targets[value],"Вариант "+(value+1),false);
+            const mark=add(trigger,"span","✓","picker-check");
+            mark.setAttribute("aria-hidden","true");
+        }
+    }
+
+    function choose(value) {
+        input.value=value;
+        refresh();
+        input.dispatchEvent(new Event("change",{bubbles:true}));
+        pickerDialog.close();
+        trigger.focus({preventScroll:true});
+    }
+
+    function openPicker() {
+        document.querySelector("#pickerTitle").textContent=item.order ? "Место в порядке" : "Выберите соответствие";
+        const prompt=pickerDialog.querySelector(".picker-prompt");
+        prompt.replaceChildren();
+        content(prompt,item.prompts[j],"Элемент "+(j+1),false);
+        const options=pickerDialog.querySelector(".picker-options");
+        options.replaceChildren();
+        options.classList.toggle("positions",item.order);
+        for (let n=0;n<limit;n++) {
+            const option=button(options,"",()=>choose(String(n)),item.order ? "picker-option positions-only" : "picker-option");
+            const selected=input.value===String(n);
+            option.setAttribute("aria-pressed",String(selected));
+            add(option,"span",String(n+1),"picker-number");
+            if (!item.order) content(add(option,"div",null,"picker-caption"),item.targets[n],"Вариант "+(n+1),false);
+            if (selected) {
+                const mark=add(option,"span","✓","picker-check");
+                mark.setAttribute("aria-hidden","true");
+            }
+        }
+        pickerClear.hidden=input.value==="";
+        pickerClear.onclick=()=>choose("");
+        pickerDialog.showModal();
+        pickerDialog.scrollTop=0;
+        (options.querySelector('[aria-pressed="true"]') || options.firstElementChild)?.focus({preventScroll:true});
+    }
+    return input;
 }
 
 function showQuestion(test, answers, index) {
@@ -606,28 +677,16 @@ function showQuestion(test, answers, index) {
         input.value = answers[index] || "";
         inputs = [input];
     } else if (item.prompts) {
-        if (!item.order) {
-            const targets=add(area,"ol",null,"target-list");
-            item.targets.forEach((parts,i)=>{
-                const row=add(targets,"li",null,"review-row");
-                add(row,"span",String(i+1),"review-number");
-                content(add(row,"div",null,"review-content"),parts,"Вариант "+(i+1));
-            });
-        }
         const orderMap=item.order ? item.orderMap || item.prompts.map((_,i)=>i) : item.prompts.map((_,i)=>i);
-        inputs=orderMap.map(j=>{
-            const row=add(area,"label",null,"pair");
-            content(add(row,"div"),item.prompts[j],"Элемент "+(j+1));
-            const input=add(row,"select",null,"answer");
-            input.dataset.index=j;
-            input.setAttribute("aria-label",item.order ? "Позиция" : "Номер соответствия");
-            add(input,"option","Выберите номер").value="";
-            const limit=item.order ? item.prompts.length : item.targets.length;
-            for (let n=0;n<limit;n++) add(input,"option",String(n+1)).value=n;
-            const selected=answers[index]?.[j];
-            input.value=Number.isInteger(selected) && selected>=0 ? selected : "";
-            return input;
-        });
+        const counter=add(area,"p",null,"muted selection-count");
+        counter.setAttribute("role","status");
+        inputs=orderMap.map(j=>choiceField(area,item,j,answers[index]?.[j]));
+        const updateCount=()=>{
+            const filled=inputs.filter(input=>input.value!=="").length;
+            counter.textContent=(item.order ? "Позиций указано: " : "Пар выбрано: ")+filled+" из "+inputs.length;
+        };
+        inputs.forEach(input=>input.addEventListener("change",updateCount));
+        updateCount();
     } else {
         inputs = item.choices.map((choice,j) => {
             const label = add(area,"label",null,"option");
