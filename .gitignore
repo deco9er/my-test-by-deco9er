@@ -1,0 +1,8 @@
+obj/
+*.apk
+*.idsig
+*.mtf
+*.mtx
+*.p12
+*.jks
+*.keystore
