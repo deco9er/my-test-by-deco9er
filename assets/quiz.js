@@ -380,6 +380,7 @@ function showLibrary() {
     hint.setAttribute("role","status");
     fileAction(actions,"Выбрать файл для прохождения",startTest,hint,"import primary");
     fileAction(actions,"Декодировать тест",showDecoded,hint,"import");
+    button(actions,"История прохождений",showHistory);
     const shuffle=add(app,"label",null,"shuffle");
     const checkbox=add(shuffle,"input");
     checkbox.type="checkbox";
@@ -754,48 +755,135 @@ function validAnswer(item,value) {
 
 function finishAttempt(test,answers) {
     const graded=test.questions.map((q,i)=>validAnswer(q,answers[i]) ? answers[i] : null);
+    const submitted=answers.map(a=>Array.isArray(a) ? a.slice() : a);
+    const {exitTo,...saved}=test;
+    const evaluation=evaluateAttempt(test,graded);
+    const endedAt=Date.now();
+    const summary={title:test.title,endedAt,score:evaluation.score,total:evaluation.total,
+        correct:evaluation.results.filter(Boolean).length,count:test.questions.length,
+        grade:evaluation.grade?.label || evaluation.grade?.value};
     currentAttempt=null;
-    savedTest.clear().catch(()=>{storageFailed=true;});
-    showResult(test,graded);
+    const card=showResult(test,graded,submitted,evaluation);
+    const record={test:saved,graded,submitted,evaluation};
+    function persist() {
+        completedTests.finish(record,summary).catch(()=>{
+            if (!card.isConnected) return;
+            const notice=add(card,"p","Не удалось сохранить результат в историю.","alert");
+            const retry=button(card,"Повторить сохранение",()=>{
+                notice.remove();
+                retry.remove();
+                persist();
+            });
+        });
+    }
+    persist();
 }
 
-function submittedAnswer(parent,q,answer) {
-    const section=add(parent,"section",null,"submitted-answer");
-    add(section,"h3","Ваш ответ");
-    if (answer===null) {
-        add(section,"p","Без ответа","muted");
-    } else if (q.values) {
-        add(section,"p",answer,"answer-value");
-    } else if (q.order) {
-        const list=add(section,"ol",null,"review-list");
-        q.prompts.map((parts,i)=>({parts,position:answer[i]}))
-            .sort((a,b)=>a.position-b.position).forEach(({parts},i)=>{
-                const row=add(list,"li",null,"review-row");
-                add(row,"span",String(i+1),"review-number");
-                content(add(row,"div",null,"review-content"),parts,"Элемент "+(i+1));
-            });
-    } else if (q.prompts) {
-        const table=add(section,"table",null,"pair-table");
-        const header=add(add(table,"thead"),"tr");
-        add(header,"th","Элемент").scope="col";
-        add(header,"th","Выбранный ответ").scope="col";
-        const body=add(table,"tbody");
-        q.prompts.forEach((parts,i)=>{
-            const row=add(body,"tr");
-            content(add(row,"td"),parts,"Элемент "+(i+1));
-            content(add(row,"td"),q.targets[answer[i]],"Выбранный ответ к элементу "+(i+1));
+const attemptDate=new Intl.DateTimeFormat("ru",{dateStyle:"medium",timeStyle:"short"});
+const pointsFormat=new Intl.NumberFormat("ru",{maximumFractionDigits:2});
+
+async function showHistory() {
+    screen("history",showLibrary);
+    button(app,"На главную",showLibrary);
+    add(app,"h1","История прохождений");
+    const list=add(app,"div",null,"history-list");
+    const status=add(list,"p","Загружаю результаты…","muted");
+    status.setAttribute("role","status");
+    try {
+        const entries=await completedTests.read("historyIndex");
+        if (!list.isConnected) return;
+        if (!entries.length) {
+            status.textContent="Завершённых попыток пока нет.";
+            return;
+        }
+        status.remove();
+        entries.reverse().forEach(entry=>{
+            const row=button(list,entry.title,async ()=>{
+                if (row.disabled) return;
+                row.disabled=true;
+                try {
+                    const record=await completedTests.read("history",entry.id);
+                    if (record && row.isConnected) {
+                        showResult(record.test,record.graded,record.submitted,record.evaluation,showHistory);
+                    }
+                } catch {
+                    if (row.isConnected) add(list,"p","Не удалось открыть сохранённую попытку.","alert");
+                } finally {row.disabled=false;}
+            },"history-entry");
+            const date=add(row,"time",attemptDate.format(entry.endedAt));
+            date.dateTime=new Date(entry.endedAt).toISOString();
+            add(row,"span","Верно "+entry.correct+" из "+entry.count+" · "+pointsFormat.format(entry.score)+
+                " из "+pointsFormat.format(entry.total)+" баллов","muted");
+            if (entry.grade!==undefined) add(row,"span","Оценка "+entry.grade,"history-grade");
         });
-    } else {
-        const list=add(section,"ul",null,"review-list");
-        answer.forEach(i=>{
-            const row=add(list,"li",null,"review-row");
-            add(row,"span",String(i+1),"review-number");
-            content(add(row,"div",null,"review-content"),q.choices[i].content,"Вариант "+(i+1));
-        });
+    } catch {
+        if (list.isConnected) status.textContent="История недоступна на этом устройстве.";
     }
 }
 
-function reviewResults(parent,test,answers,results) {
+function answerComparison(parent,q,answer,ok) {
+    const section=add(parent,"section",null,"submitted-answer");
+    add(section,"h3","Проверка ответа");
+    if (q.values) {
+        const entered=typeof answer==="string" ? answer.trim() : "";
+        const expected=q.range && q.range[0]!==q.range[1] ? q.range.join("–") : q.values.join(" или ");
+        const row=add(section,"div",null,"comparison-row");
+        const yours=add(row,"div",null,entered && !ok ? "comparison-cell comparison-error" : "comparison-cell");
+        add(yours,"span","Ваш ответ","comparison-label");
+        add(yours,"div",entered || "Без ответа");
+        const correct=add(row,"div",null,"comparison-cell comparison-correct");
+        add(correct,"span","Правильный ответ","comparison-label");
+        add(correct,"div",expected);
+        if (entered && !Number.isFinite(numberFrom(entered))) {
+            add(section,"p","Введённый ответ не распознан как число.","alert");
+        }
+        return;
+    }
+    const selected=Array.isArray(answer) ? answer : [];
+    if (q.prompts) {
+        const seen=q.order ? selected.filter(n=>Number.isInteger(n) && n>=0) : [];
+        const list=add(section,"div",null,"comparison-list");
+        q.prompts.forEach((parts,i)=>{
+            const actual=selected[i];
+            const expected=q.key[i];
+            const filled=Number.isInteger(actual) && actual>=0 &&
+                actual<(q.order ? q.prompts.length : q.targets.length);
+            const duplicate=q.order && filled && seen.filter(n=>n===actual).length>1;
+            const correct=filled && actual===expected && !duplicate;
+            const item=add(list,"article",null,"comparison-item");
+            const heading=add(item,"div",null,"comparison-title");
+            content(add(heading,"div"),parts,"Элемент "+(i+1));
+            const status=duplicate ? "Повтор позиции" : correct ? "Верно" : filled ? "Ошибка" : "Пропущено";
+            add(heading,"span",status,"result-status "+(correct ? "correct" : filled ? "wrong" : "skipped"));
+            const row=add(item,"div",null,"comparison-row");
+            const yours=add(row,"div",null,filled && !correct ? "comparison-cell comparison-error" : "comparison-cell");
+            add(yours,"span",q.order ? "Ваша позиция" : "Ваш ответ","comparison-label");
+            if (!filled) add(yours,"div","Без ответа");
+            else if (q.order) add(yours,"div",String(actual+1));
+            else content(yours,q.targets[actual],"Выбранное соответствие");
+            const right=add(row,"div",null,"comparison-cell comparison-correct");
+            add(right,"span",q.order ? "Правильная позиция" : "Правильный ответ","comparison-label");
+            if (q.order) add(right,"div",String(expected+1));
+            else content(right,q.targets[expected],"Правильное соответствие");
+        });
+        return;
+    }
+    const list=add(section,"ol",null,"review-list");
+    q.choices.forEach((choice,i)=>{
+        const chosen=selected.includes(i);
+        const style=choice.correct ? "review-row is-correct" : chosen ? "review-row comparison-error" : "review-row";
+        const row=add(list,"li",null,style);
+        add(row,"span",String(i+1),"review-number");
+        const cell=add(row,"div",null,"review-content");
+        content(cell,choice.content,"Вариант "+(i+1));
+        if (choice.correct) add(cell,"span",chosen ? "✓ Вы выбрали правильный ответ" :
+            "✓ Правильный ответ · не выбран","correct-tag");
+        else if (chosen) add(cell,"span",q.multiple ? "✕ Лишний вариант · ваш выбор" :
+            "✕ Неверный ответ · ваш выбор","correct-tag");
+    });
+}
+
+function reviewResults(parent,test,answers,results,submitted) {
     const section=add(parent,"section",null,"result-review");
     const title=add(section,"h2","Разбор ответов");
     title.id="review-title";
@@ -819,8 +907,7 @@ function reviewResults(parent,test,answers,results) {
             const q=test.questions[i];
             const review=add(details,"div",null,"review-card");
             content(add(review,"div",null,"question-content"),q.question,"Условие задания "+(i+1));
-            submittedAnswer(review,q,answer);
-            answerPanel(review,q);
+            answerComparison(review,q,submitted[i],ok);
             originalAction(review,allQuestionParts(q));
         });
         return {details,status};
@@ -841,7 +928,7 @@ function reviewResults(parent,test,answers,results) {
     }
 }
 
-function showResult(test, answers) {
+function evaluateAttempt(test,answers) {
     const results = test.questions.map((q,i) => {
         if (q.values) {
             const answer=numberFrom(answers[i] || "");
@@ -850,11 +937,6 @@ function showResult(test, answers) {
         if (q.prompts) return q.key.every((match,j)=>match===answers[i]?.[j]);
         return q.choices.every((choice,j) => choice.correct === (answers[i] || []).includes(j));
     });
-    screen("result",showLibrary);
-    button(app,"На главную",showLibrary);
-    add(app,"h1",test.title);
-    const card = add(app,"section",null,"card");
-    add(card,"h2","Верно "+results.filter(Boolean).length+" из "+results.length);
     const total=test.questions.reduce((sum,q)=>sum+(q.points ?? 1),0);
     const scores=test.questions.map((q,i)=>{
         const points=q.points ?? 1;
@@ -873,6 +955,15 @@ function showResult(test, answers) {
     const value=test.percentage===false ? score : percent;
     const grade=(test.grades || []).filter(g=>value+1e-8>=g.min).sort((a,b)=>a.min===b.min ?
         (b.value-a.value) : b.min-a.min)[0];
+    return {results,scores,total,score,percent,grade};
+}
+
+function showResult(test,answers,submitted=answers,evaluation=evaluateAttempt(test,answers),onBack=showLibrary) {
+    const {results,scores,total,score,percent,grade}=evaluation;
+    screen("result",onBack);
+    add(app,"h1",test.title);
+    const card = add(app,"section",null,"card");
+    add(card,"h2","Верно "+results.filter(Boolean).length+" из "+results.length);
     add(card,"p","Баллы — "+score+" из "+total+" · "+new Intl.NumberFormat("ru",{maximumFractionDigits:1}).format(percent)+"%");
     if (grade) add(card,"p","Оценка — "+(grade.label || grade.value),"grade");
     const groups=(test.groups || []).filter(g=>test.questions.some(q=>q.group===g.id));
@@ -881,11 +972,15 @@ function showResult(test, answers) {
             ? [earned+scores[i],max+(q.points ?? 1)] : [earned,max],[0,0]);
         add(card,"p",group.name+" — "+totals.join(" / "),"muted");
     }
-    reviewResults(app,test,answers,results);
-    const controls = add(app,"div",null,"actions");
-    button(controls,"К декодированному тесту",()=>showDecoded(test.original || test));
-    button(controls,"Пройти заново",() => startTest(test.original || test),"primary");
+    reviewResults(app,test,answers,results,submitted);
+    const footer=add(app,"footer",null,"exam-footer result-footer");
+    const controls=add(footer,"div",null,"exam-actions");
+    button(controls,"На главную",showLibrary,"primary");
+    button(controls,"Пройти заново",()=>startTest(test.original || test));
+    button(footer,onBack===showHistory ? "К истории" : "К декодированному тесту",
+        onBack===showHistory ? showHistory : ()=>showDecoded(test.original || test),"finish-early");
     window.scrollTo(0,0);
+    return card;
 }
 document.querySelector("#closeZoom").onclick = () => dialog.close();
 showLibrary();

@@ -1,8 +1,13 @@
 "use strict";
 
 const attemptDatabase=new Promise((resolve,reject)=>{
-    const request=indexedDB.open("mytest-local",1);
-    request.onupgradeneeded=()=>request.result.createObjectStore("attempt");
+    const request=indexedDB.open("mytest-local",2);
+    request.onupgradeneeded=()=>{
+        const db=request.result;
+        if (!db.objectStoreNames.contains("attempt")) db.createObjectStore("attempt");
+        if (!db.objectStoreNames.contains("history")) db.createObjectStore("history",{autoIncrement:true});
+        if (!db.objectStoreNames.contains("historyIndex")) db.createObjectStore("historyIndex");
+    };
     request.onsuccess=()=>resolve(request.result);
     request.onerror=()=>reject(request.error);
 });
@@ -42,5 +47,29 @@ const savedTest={
     },
     clear() {
         return attemptTransaction(true,store=>store.clear());
+    }
+};
+
+const completedTests={
+    async finish(record,summary) {
+        const db=await attemptDatabase;
+        return new Promise((resolve,reject)=>{
+            const tx=db.transaction(["attempt","history","historyIndex"],"readwrite");
+            const insert=tx.objectStore("history").add(record);
+            insert.onsuccess=()=>tx.objectStore("historyIndex").put({...summary,id:insert.result},insert.result);
+            tx.objectStore("attempt").clear();
+            tx.oncomplete=resolve;
+            tx.onabort=()=>reject(tx.error || Error("Не удалось сохранить результат."));
+        });
+    },
+    async read(store,key) {
+        const db=await attemptDatabase;
+        return new Promise((resolve,reject)=>{
+            const tx=db.transaction(store,"readonly");
+            const table=tx.objectStore(store);
+            const request=key===undefined ? table.getAll() : table.get(key);
+            request.onsuccess=()=>resolve(request.result);
+            request.onerror=()=>reject(request.error);
+        });
     }
 };
