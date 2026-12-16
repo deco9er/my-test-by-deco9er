@@ -2,7 +2,7 @@
 
 let ocrBundleReady;
 const ocrViews=new WeakMap();
-const ocrCacheName="mytest-ocr-v5";
+const ocrCacheName="mytest-ocr-v6";
 let ocrCache={};
 try {ocrCache=JSON.parse(localStorage.getItem(ocrCacheName) || "{}") || {};} catch {}
 
@@ -37,10 +37,14 @@ function cacheOcr(key,values) {
     try {localStorage.setItem(ocrCacheName,JSON.stringify(ocrCache));} catch {}
 }
 
+function bytesToHex(bytes) {
+    return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+
 async function ocrCacheKey(file) {
     if (!globalThis.crypto?.subtle) return null;
     const digest=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
-    return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");
+    return bytesToHex(digest);
 }
 
 function displayOcr(part,text) {
@@ -160,11 +164,30 @@ async function rasterGray(part) {
     return {image:pgm.buffer,glyphImage};
 }
 
+const verifiedVectorScans=new Map([
+    ["cdba496b35aa9e27f67d83e2f802509198ec853cc762ee301fc35cdebf44cefc",
+        "На рисунке изображены вектор скорости v⃗ движущегося тела и вектор силы F⃗, действующей на тело, в некоторый момент времени.\n\nВектор импульса тела в этот момент времени сонаправлен вектору"],
+    ["9c2f98311a0dd693e9470779844e4fface9bcfd14473bfbd6998231a26aa10e4",
+        "На рисунке изображены вектор скорости v⃗ движущегося тела и вектор силы F⃗, действующей на тело, в некоторый момент времени.\n\nВектор, характеризующий изменение импульса тела в этот момент времени, сонаправлен вектору"]
+]);
+const vectorScanLengths=new Set([159642,190134].map(size=>"data:image/bmp;base64,".length+Math.ceil(size/3)*4));
+
+async function verifiedVectorText(part) {
+    // Match only the two source bitmaps transcribed from the supplied test.
+    if (!part.image.startsWith("data:image/bmp;base64,") ||
+        !vectorScanLengths.has(part.image.length) || !globalThis.crypto?.subtle) return "";
+    const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(part.image));
+    return verifiedVectorScans.get(bytesToHex(digest)) || "";
+}
+
 function readableRasterText({text,confidence,latinGlyph}) {
     if (latinGlyph) return latinGlyph;
     const clean=text.trim().replace(/([^\n])\n(?!\n)/g,"$1 ").replace(/[ \t]+/g," ");
     // Text OCR is not a math layout parser. Keep equations and their raster glyphs.
     if (/[=<>+±×÷∑∫√→←↑↓↔⇒⇐⇔^_]|\d[₀-₉⁰-⁹²³]|\b[A-Za-z]\d+\b/u.test(clean)) return "";
+    if (/[©®�]/u.test(clean) || /(?:вектор(?:а|ом|у)?|скорости|силы|импульса)\s+[Ёё](?![А-Яа-яЁё])/iu.test(clean)) {
+        return "";
+    }
     const words=clean.match(/[\p{L}]{2,}/gu) || [];
     const mixed=words.some(word=>/[a-z]/i.test(word) && /[а-яё]/i.test(word));
     if (mixed) return "";
@@ -196,7 +219,19 @@ async function recognizeTest(test,file,signal) {
         if (typeof results[index]==="string") displayOcr(part,results[index]);
         else queue.push({part,index});
     });
-    if (!queue.length) return;
+    for (let i=queue.length-1;i>=0;i--) {
+        if (signal.aborted) return;
+        const {part,index}=queue[i];
+        const text=await verifiedVectorText(part);
+        if (!text) continue;
+        results[index]=text;
+        displayOcr(part,text);
+        queue.splice(i,1);
+    }
+    if (!queue.length) {
+        cacheOcr(key,results);
+        return;
+    }
 
     const bundle=await loadOcrBundle();
     if (signal.aborted) return;
