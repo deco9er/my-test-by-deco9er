@@ -545,7 +545,7 @@ function showLibrary() {
     screen("home");
     topBar("MyTest");
     const welcome=add(app,"section",null,"welcome");
-    add(welcome,"h2","Время учиться!");
+    add(welcome,"h2","BY deco9er");
     add(welcome,"p","Открой тест или продолжи начатый.","muted");
     const imports=add(app,"section",null,"card import-card");
     add(imports,"h2","Новый тест");
