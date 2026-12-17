@@ -9,7 +9,12 @@ h1,h2,h3,p,strong,button {overflow-wrap:anywhere}
 h2 {font-weight:550;margin:0 0 8px}
 h3 {font-size:1rem;font-weight:550}
 button,.import {font-size:.875rem;font-weight:550;line-height:1.28;text-align:center;justify-content:center;padding:11px 16px}
-button:active,.import:active {filter:brightness(.93)}
+button:enabled:active,.import:has(input:enabled):active,.option:active,summary:active,
+.setting-switch:active,.modes label:active,.palette:active {filter:brightness(.93)}
+:root[data-theme=dark] :is(button:enabled,.import:has(input:enabled),.option,summary,
+.setting-switch,.modes label,.palette):active {filter:brightness(1.12)}
+.setting-details > summary,.result-item > summary {border-radius:12px}
+.result-item > summary:focus-visible {outline-offset:-3px}
 .tonal {background:var(--primary-container);color:var(--on-primary-container);border-color:transparent}
 .text-action {border-color:transparent;background:transparent;color:var(--primary);padding-inline:8px}
 .ui-icon {display:block;width:24px;height:24px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}

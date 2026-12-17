@@ -7,7 +7,7 @@
 <style>
  :root {font:16px Roboto,system-ui,sans-serif;color:var(--on-surface);background:var(--surface);color-scheme:light}
 :root[data-theme=dark] {color-scheme:dark}
-html {touch-action:pan-x pan-y;overscroll-behavior:none}
+html {touch-action:pan-x pan-y;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
 * {box-sizing:border-box}
 body {margin:0}
 main {max-width:680px;margin:auto;padding:20px 16px 40px}
@@ -18,7 +18,7 @@ p {line-height:1.5}
 .hero img {margin-inline:auto;width:48px;height:48px;object-fit:contain;cursor:default}
 .byline {margin:4px 0 0}
 button,.import {font:inherit;font-weight:600;min-height:48px;padding:12px 19px;border:1px solid var(--outline);border-radius:100px;background:transparent;color:var(--primary);cursor:pointer;text-align:left}
-button:focus-visible,.import:focus-within,input:focus-visible,select:focus-visible {outline:3px solid var(--primary);outline-offset:3px}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,.import:has(input:focus-visible) {outline:2px solid var(--primary);outline-offset:2px}
 button:disabled {opacity:.45;cursor:default}
 .primary {background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
 .card {background:var(--surface-container);border-radius:24px;padding:18px;margin:12px 0}
@@ -230,7 +230,7 @@ legend {font-size:.92rem;font-weight:650;margin-bottom:8px}
     <label class="setting-switch"><span>Перемешивать задания и варианты</span><input type="checkbox" role="switch" id="shuffleEnabled"></label>
 </section>
 <details class="setting-card setting-details">
-    <summary><span class="tile-icon" data-settings-icon="file"></span><span class="tile-body"><strong>О приложении</strong><span class="muted">My test by deco9er · 1.6.0</span></span></summary>
+    <summary><span class="tile-icon" data-settings-icon="file"></span><span class="tile-body"><strong>О приложении</strong><span class="muted">My test by deco9er · 1.6.1</span></span></summary>
     <div class="about-content">
     <h3>Сообщить об ошибке</h3>
     <div class="report-actions"><button type="button" id="reportEmail" class="tonal">Почта</button><button type="button" id="reportTelegram" class="tonal">Telegram</button></div>
