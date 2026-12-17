@@ -1,11 +1,13 @@
 "use strict";
 
 const attemptDatabase=new Promise((resolve,reject)=>{
-    const request=indexedDB.open("mytest-local",2);
+    const request=indexedDB.open("mytest-local",3);
     request.onupgradeneeded=()=>{
         const db=request.result;
         if (!db.objectStoreNames.contains("attempt")) db.createObjectStore("attempt");
         if (!db.objectStoreNames.contains("history")) db.createObjectStore("history",{autoIncrement:true});
+        if (!db.objectStoreNames.contains("library")) db.createObjectStore("library",{keyPath:"id"});
+        if (!db.objectStoreNames.contains("libraryIndex")) db.createObjectStore("libraryIndex",{keyPath:"id"});
         if (!db.objectStoreNames.contains("historyIndex")) db.createObjectStore("historyIndex");
     };
     request.onsuccess=()=>resolve(request.result);
@@ -57,7 +59,11 @@ const completedTests={
             const tx=db.transaction(["attempt","history","historyIndex"],"readwrite");
             const insert=tx.objectStore("history").add(record);
             insert.onsuccess=()=>tx.objectStore("historyIndex").put({...summary,id:insert.result},insert.result);
-            tx.objectStore("attempt").clear();
+            const attempts=tx.objectStore("attempt");
+            const active=attempts.get("test");
+            active.onsuccess=()=>{
+                if (active.result && active.result.attemptId===record.test.attemptId) attempts.clear();
+            };
             tx.oncomplete=resolve;
             tx.onabort=()=>reject(tx.error || Error("Не удалось сохранить результат."));
         });
@@ -72,4 +78,26 @@ const completedTests={
             request.onerror=()=>reject(request.error);
         });
     }
+};
+
+const libraryTests={
+    async add(entry,test) {
+        const db=await attemptDatabase;
+        return new Promise((resolve,reject)=>{
+            const tx=db.transaction(["library","libraryIndex"],"readwrite");
+            const index=tx.objectStore("libraryIndex");
+            const request=index.get(entry.id);
+            let duplicate=false;
+            request.onsuccess=()=>{
+                duplicate=Boolean(request.result);
+                if (duplicate) return;
+                index.add(entry);
+                tx.objectStore("library").add({id:entry.id,test});
+            };
+            tx.oncomplete=()=>resolve(duplicate);
+            tx.onabort=()=>reject(tx.error || Error("Не удалось сохранить тест."));
+        });
+    },
+    list() {return completedTests.read("libraryIndex");},
+    get(id) {return completedTests.read("library",id);}
 };

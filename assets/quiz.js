@@ -139,7 +139,7 @@ function readTest(xml, fallbackTitle) {
         return {question, choices, multiple:type !== kinds[0], ...metadata};
     });
     if (!questions.length) throw Error("В XML не найдено заданий.");
-    return {title:text(doc,"TestOptions > Title") || fallbackTitle.replace(/(?:_new)?\.xml$/i,""), questions, groups, grades, percentage, partial, useLimits, randomQuestions, randomChoices};
+    return {description:text(doc,"TestOptions > Description > PlainText"),title:text(doc,"TestOptions > Title") || fallbackTitle.replace(/(?:_new)?\.xml$/i,""), questions, groups, grades, percentage, partial, useLimits, randomQuestions, randomChoices};
 }
 
 function shuffled(items) {
@@ -155,12 +155,13 @@ let shuffleAnswers=false;
 try {shuffleAnswers=localStorage.getItem("mytest-shuffle")==="true";} catch {}
 
 function prepareAttempt(test, forceShuffle) {
-    const questions=test.useLimits ? test.groups.flatMap(group => {
+    const excluded=new Set();
+    if (test.useLimits) for (const group of test.groups) {
+        if (!group.limited) continue;
         const items=test.questions.filter(q=>q.group===group.id);
-        if (!group.limited) return items;
-        const chosen=new Set(shuffled(items).slice(0,group.limit));
-        return items.filter(q=>chosen.has(q));
-    }) : test.questions;
+        for (const question of shuffled(items).slice(Math.max(0,group.limit))) excluded.add(question);
+    }
+    const questions=test.questions.filter(question=>!excluded.has(question));
     const sorted=forceShuffle || test.randomQuestions ? shuffled(questions) : questions;
     return sorted.map(q=>{
         if (!(forceShuffle || test.randomChoices) || q.allowShuffle===false) return q;
@@ -207,10 +208,14 @@ async function startTest(test,exitTo=showLibrary) {
         return;
     }
     const start=async ()=>{
-        const prepared={...test,questions,original:test};
+        if (startingAttempt) return;
+        startingAttempt=true;
+        const prepared={...test,questions,original:test,attemptId:globalThis.crypto?.randomUUID?.() || String(Date.now())};
         currentAttempt={test:prepared,answers:[],index:0};
         try {await savedTest.begin(prepared);storageFailed=false;}
         catch {storageFailed=true;}
+        finally {startingAttempt=false;}
+        queueOcr(test);
         showQuestion({...prepared,exitTo},[],0);
     };
     if (currentAttempt) {
@@ -220,7 +225,7 @@ async function startTest(test,exitTo=showLibrary) {
 
 const themeMedia=matchMedia("(prefers-color-scheme: dark)");
 const appearances=[
-    ["Ирис","#6750a4"],["Лагуна","#087a83"],["Шалфей","#567046"],
+    ["Индиго","#4355b9"],["Ирис","#6750a4"],["Лагуна","#087a83"],["Шалфей","#567046"],
     ["Янтарь","#b27512"],["Коралл","#b64b4d"],["Сапфир","#3564a7"]
 ];
 let mode="system";
@@ -264,7 +269,15 @@ function applyAppearance() {
     const chroma=Math.min(62,saturation);
     const neutral=Math.min(15,Math.round(chroma/4));
     const tone=(s,l)=>"hsl("+hue+" "+s+"% "+l+"%)";
-    const roles={
+    const roles=accent===appearances[0][1] ? Object.fromEntries(Object.entries({
+
+        "primary":["#4355b9","#bac3ff"],"on-primary":["#fff","#14236f"],
+        "primary-container":["#e0e5ff","#303e85"],"on-primary-container":["#17246d","#e0e5ff"],
+        "surface":["#f8f9ff","#121318"],"surface-container":["#edeef5","#23252f"],
+        "on-surface":["#191b23","#e4e5ef"],"muted":["#505465","#bfc2d1"],
+        "outline":["#737786","#9094a5"],"error":["#ba1a1a","#ffb4ab"],
+        "success":["#246b43","#91d5a8"],"navigation":["#eff0f8","#1c1e27"]
+    }).map(([role,colors])=>[role,colors[Number(dark)]])) : {
         "primary":dark ? tone(chroma,79) : tone(chroma,34),
         "on-primary":dark ? tone(chroma,14) : "#ffffff",
         "primary-container":dark ? tone(chroma,25) : tone(chroma,91),
@@ -275,13 +288,24 @@ function applyAppearance() {
         "muted":tone(neutral,dark ? 77 : 31),
         "outline":tone(neutral,dark ? 60 : 46),
         "error":dark ? "#ffb4ab" : "#a32219",
-        "success":dark ? "#a7e8ba" : "#176038"
+        "success":dark ? "#91d5a8" : "#246b43",
+        "navigation":tone(neutral,dark ? 12 : 95)
     };
     for (const [name,value] of Object.entries(roles)) root.style.setProperty("--"+name,value);
     appearance.querySelectorAll("input[type=radio]").forEach(input=>{
         input.checked=input.value===(input.name==="theme-mode" ? mode : accent);
     });
     picker.value=accent;
+    appearance.querySelector("#themeSummary").textContent={
+        system:"Системная тема",light:"Светлая тема",dark:"Тёмная тема"
+    }[mode];
+    if (window.AndroidUpdates?.theme) {
+        const color=document.createElement("canvas").getContext("2d");
+        color.fillStyle=roles.surface;
+        const surface=color.fillStyle;
+        color.fillStyle=roles.navigation;
+        window.AndroidUpdates.theme(surface,color.fillStyle,dark);
+    }
 }
 
 function saveAppearance() {
@@ -296,7 +320,7 @@ appearance.querySelectorAll("[name=theme-mode]").forEach(input=>{
     input.onchange=()=>{mode=input.value;saveAppearance();};
 });
 picker.oninput=()=>{accent=picker.value;saveAppearance();};
-document.querySelector("#closeAppearance").onclick=()=>appearance.close();
+
 const checkUpdate=document.querySelector("#checkUpdate");
 const updateStatus=document.querySelector("#updateStatus");
 const downloadUpdate=document.querySelector("#downloadUpdate");
@@ -308,7 +332,8 @@ let queuedOffer=null;
 let installingUpdate=false;
 
 function presentUpdateOffer() {
-    if (!queuedOffer || app.dataset.screen!=="home" || document.querySelector("dialog[open]")) return;
+    if (startingAttempt || !queuedOffer || (app.dataset.screen!=="home" && app.dataset.screen!=="settings") ||
+        importingFiles || document.querySelector("dialog[open]")) return;
     const {version,commit,notes}=queuedOffer;
     queuedOffer=null;
     document.querySelector("#updateOfferVersion").textContent="Версия "+version;
@@ -353,7 +378,7 @@ offerInstall.onclick=()=>{
     window.AndroidUpdates?.download();
 };
 updateOffer.addEventListener("close",()=>{installingUpdate=false;});
-appearance.addEventListener("close",presentUpdateOffer);
+
 themeMedia.addEventListener("change",applyAppearance);
 applyAppearance();
 
@@ -362,9 +387,11 @@ let backAction=null;
 
 function screen(name,onBack=null) {
     app.replaceChildren();
+    appearance.hidden=true;
     app.dataset.screen=name;
     backAction=onBack;
     flushProgress=null;
+    refreshNavigation(name);
     window.scrollTo(0,0);
 }
 
@@ -389,45 +416,299 @@ function confirmAction(title,message,caption,action) {
 }
 document.querySelector("#leaveCancel").onclick=()=>leaveDialog.close();
 
-function showLibrary() {
-    screen("home");
-    const toolbar=add(app,"div",null,"home-toolbar");
-    const settings=button(toolbar,"Настройки",()=>appearance.showModal(),"settings-action");
-    settings.setAttribute("aria-haspopup","dialog");
-    const top=add(app,"header",null,"hero");
-    const logo=add(top,"img");
-    logo.src="mytest.png";
-    logo.alt="";
-    add(top,"h1","My test");
-    add(top,"p","by deco9er","byline");
-    const resume=add(app,"section",null,"resume-slot");
-    initialAttempt.then(()=>{
-        if (!resume.isConnected || !currentAttempt) return;
-        const saved=currentAttempt;
-        const card=add(resume,"div",null,"resume-card");
-        add(card,"p",saved.test.title+" · "+(saved.index+1)+" из "+saved.test.questions.length);
-        button(card,"Продолжить тест",()=>showQuestion({...saved.test,exitTo:showLibrary},saved.answers,saved.index),"primary");
-    });
-    const actions=add(app,"div",null,"file-actions");
-    const hint=add(app,"p",null,"alert");
-    hint.hidden=true;
-    hint.setAttribute("role","status");
-    fileAction(actions,"Выбрать файл для прохождения",startTest,hint,"import primary");
-    fileAction(actions,"Декодировать тест",showDecoded,hint,"import");
-    button(actions,"История прохождений",showHistory);
-    const shuffle=add(app,"label",null,"shuffle");
-    const checkbox=add(shuffle,"input");
-    checkbox.type="checkbox";
-    checkbox.checked=shuffleAnswers;
-    add(shuffle,"span","Перемешивать задания и варианты");
-    checkbox.onchange=()=>{
-        shuffleAnswers=checkbox.checked;
-        try {localStorage.setItem("mytest-shuffle",String(shuffleAnswers));} catch {}
-    };
+const nav=document.querySelector("#mainNav");
+const ocrToggle=document.querySelector("#ocrEnabled");
+const shuffleToggle=document.querySelector("#shuffleEnabled");
+const questionNav=document.querySelector("#questionNav");
+const libraryFilters=document.querySelector("#libraryFilters");
+let ocrEnabled=true;
+try {ocrEnabled=localStorage.getItem("mytest-ocr-enabled")!=="false";} catch {}
+let activeOcr;
+let importingFiles=false;
+let startingAttempt=false;
+const icons={
+    home:"M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z",
+    library:"M4 5h4v15H4z M11 5h4v15h-4z M18 5l3 14",
+    history:"M3 12a9 9 0 1 1 2.7 6.4 M3 6v6h6 M12 7v5l3 2",
+    settings:"M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M9 3h6l.6 2.4 2 .9 2.3-.7 2 3.5-1.6 1.8v2.2l1.6 1.8-2 3.5-2.3-.7-2 .9L15 21H9l-.6-2.4-2-.9-2.3.7-2-3.5 1.6-1.8v-2.2L2.1 9.1l2-3.5 2.3.7 2-.9z",
+    back:"m15 5-7 7 7 7", forward:"m9 5 7 7-7 7",
+    grid:"M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
+    filter:"M4 6h16M7 12h10m-7 6h4",
+    file:"M6 3h8l4 4v14H6z M14 3v5h5 M9 12h6m-6 4h6",
+    plus:"M12 5v14M5 12h14"
+};
+
+function icon(parent,name) {
+    const ns="http://www.w3.org/2000/svg";
+    const svg=document.createElementNS(ns,"svg");
+    svg.setAttribute("class","ui-icon");
+    svg.setAttribute("aria-hidden","true");
+    svg.setAttribute("viewBox","0 0 24 24");
+    const path=document.createElementNS(ns,"path");
+    path.setAttribute("d",icons[name]);
+    svg.append(path);
+    parent.append(svg);
+}
+
+function iconButton(parent,name,label,action) {
+    const item=button(parent,null,action,"icon-action");
+    item.setAttribute("aria-label",label);
+    icon(item,name);
+    return item;
+}
+
+function topBar(title,onBack) {
+    const bar=add(app,"header",null,"top-bar");
+    if (onBack) iconButton(bar,"back","Назад",onBack);
+    else {
+        const mark=add(bar,"img");
+        mark.src="mytest.png";
+        mark.alt="";
+    }
+    add(bar,"h1",title);
+    return bar;
+}
+
+for(const tile of appearance.querySelectorAll("[data-settings-icon]")) icon(tile,tile.dataset.settingsIcon);
+
+for(const [name,label,open] of [
+    ["home","Главная",showLibrary],["library","Тесты",showTests],
+    ["history","История",showHistory],["settings","Настройки",showSettings]
+]) {
+    const tab=button(nav,null,()=>{if (app.dataset.screen!==name) open();},"nav-tab");
+    tab.dataset.tab=name;
+    icon(add(tab,"span",null,"nav-icon"),name);
+    add(tab,"span",label);
+}
+
+function refreshNavigation(name) {
+    const tabs=[...nav.children];
+    nav.hidden=!tabs.some(tab=>tab.dataset.tab===name);
+    document.body.classList.toggle("with-nav",!nav.hidden);
+    for(const tab of tabs) {
+        if (tab.dataset.tab===name) tab.setAttribute("aria-current","page");
+        else tab.removeAttribute("aria-current");
+    }
+}
+
+function showSettings() {
+    screen("settings",showLibrary);
+    topBar("Настройки");
+    app.append(appearance);
+    appearance.hidden=false;
+    ocrToggle.checked=ocrEnabled;
+    shuffleToggle.checked=shuffleAnswers;
     presentUpdateOffer();
 }
 
-let activeOcr;
+shuffleToggle.onchange=()=>{
+    shuffleAnswers=shuffleToggle.checked;
+    try {localStorage.setItem("mytest-shuffle",String(shuffleAnswers));} catch {}
+};
+ocrToggle.onchange=()=>{
+    ocrEnabled=ocrToggle.checked;
+    if (!ocrEnabled) activeOcr?.abort();
+    try {localStorage.setItem("mytest-ocr-enabled",String(ocrEnabled));} catch {}
+};
+
+const reportStatus=document.querySelector("#reportStatus");
+window.onReportUnavailable=(contact)=>{
+    reportStatus.hidden=false;
+    reportStatus.textContent="Не удалось открыть приложение. Контакт: "+contact;
+};
+for(const [channel,selector,url] of [
+    ["email","#reportEmail","mailto:deco9er@proton.me?subject=MyTest%20-%20bug%20report"],
+    ["telegram","#reportTelegram","https://t.me/predldeco9erbot"]
+]) {
+    document.querySelector(selector).onclick=()=>{
+        reportStatus.hidden=true;
+        if (window.AndroidUpdates?.report) window.AndroidUpdates.report(channel);
+        else window.open(url,"_blank","noopener");
+    };
+}
+
+function queueOcr(test) {
+    activeOcr?.abort();
+    if (!ocrEnabled) return;
+    activeOcr=new AbortController();
+    recognizeTest(test,test.libraryId,activeOcr.signal).catch(()=>{});
+}
+
+function statusLine(parent) {
+    const hint=add(parent,"p",null,"status-line muted");
+    hint.hidden=true;
+    hint.setAttribute("role","status");
+    return hint;
+}
+
+function showLibrary() {
+    screen("home");
+    topBar("MyTest");
+    const welcome=add(app,"section",null,"welcome");
+    add(welcome,"h2","Время учиться!");
+    add(welcome,"p","Открой тест или продолжи начатый.","muted");
+    const imports=add(app,"section",null,"card import-card");
+    add(imports,"h2","Новый тест");
+    add(imports,"p","Файлы MTF и XML");
+    const hint=statusLine(app);
+    fileAction(imports,"Открыть файл",test=>showDetails(test,showLibrary),hint,"import primary");
+    const resume=add(app,"section",null,"home-section");
+    initialAttempt.then(()=>{
+        if (!resume.isConnected || !currentAttempt) return;
+        const saved=currentAttempt;
+        add(resume,"h2","Продолжить обучение");
+        const card=add(resume,"div",null,"card compact-card");
+        const count=saved.test.questions.filter((q,i)=>validAnswer(q,saved.answers[i])).length;
+        add(card,"strong",saved.test.title);
+        add(card,"p",count+" из "+saved.test.questions.length+" заданий · "+
+            pointsFormat.format(count/saved.test.questions.length*100)+"%","muted");
+        const progress=add(card,"progress");
+        progress.max=saved.test.questions.length;
+        progress.value=count;
+        progress.setAttribute("aria-label","Отвечено заданий");
+        button(card,"Продолжить тест",()=>{
+            queueOcr(saved.test.original || saved.test);
+            showQuestion({...saved.test,exitTo:showLibrary},saved.answers,saved.index);
+        },"tonal");
+    });
+    const recent=add(app,"section",null,"home-section");
+    completedTests.read("historyIndex").then(entries=>{
+        if (!recent.isConnected || !entries.length) return;
+        const entry=entries.at(-1);
+        const heading=add(recent,"div",null,"section-heading");
+        add(heading,"h2","Последний результат");
+        button(heading,"Все",showHistory,"text-action");
+        historyRow(recent,entry,showLibrary,"recent-entry");
+    }).catch(()=>{});
+    const decode=add(app,"div",null,"home-decode");
+    fileAction(decode,"Декодировать тест",showDecoded,hint,"import text-action");
+    presentUpdateOffer();
+}
+
+function showDetails(test,onBack=showLibrary) {
+    screen("details",onBack);
+    topBar("Детали теста",onBack);
+    const card=add(app,"section",null,"card import-card details-card");
+    add(card,"h2",test.title);
+    add(card,"p",test.questions.length+" заданий"+(test.format ? " · "+test.format : ""));
+    const info=add(app,"section",null,"details-info");
+    add(info,"h2","Информация о тесте");
+    if (test.filename) add(info,"p","Файл: "+test.filename,"muted");
+    if (test.description) add(info,"p",test.description);
+    add(info,"p","Доступен офлайн","muted");
+    const actions=add(app,"footer",null,"details-actions");
+    button(actions,"Декодировать тест",()=>showDecoded(test,()=>showDetails(test,onBack)));
+    button(actions,"Начать тест",()=>startTest(test,onBack),"primary");
+}
+
+const filters={status:"all",format:"all",sort:"recent",query:""};
+const libraryStatuses={all:"Все",new:"Новые",active:"В процессе",done:"Пройденные"};
+
+async function showTests() {
+    screen("library",showLibrary);
+    const bar=topBar("Тесты");
+    const openFilters=iconButton(bar,"filter","Фильтры",()=>editFilters());
+    openFilters.setAttribute("aria-haspopup","dialog");
+    const search=add(app,"input",null,"answer library-search");
+    search.type="search";
+    search.placeholder="Поиск тестов";
+    search.setAttribute("aria-label","Поиск тестов");
+    search.value=filters.query;
+    const chips=add(app,"div",null,"library-chips");
+    const count=add(app,"p","Загружаю тесты…","muted");
+    count.setAttribute("aria-live","polite");
+    const hint=statusLine(app);
+    const list=add(app,"div",null,"library-list");
+    const actions=add(app,"footer",null,"library-import");
+    fileAction(actions,"＋ Импорт",test=>showDetails(test,showTests),hint,"import tonal");
+    let entries=[],history=[];
+    const statusOf=entry=>currentAttempt?.test.libraryId===entry.id ? "active"
+        : history.some(result=>result.libraryId===entry.id) ? "done" : "new";
+    const filtered=(criteria)=>entries.filter(entry=>
+        (criteria.status==="all" || statusOf(entry)===criteria.status) &&
+        (criteria.format==="all" || entry.format===criteria.format) &&
+        entry.title.toLocaleLowerCase("ru").includes(criteria.query.trim().toLocaleLowerCase("ru")));
+    const render=()=>{
+        for (const chip of chips.children) chip.setAttribute("aria-pressed",String(chip.dataset.status===filters.status));
+        list.replaceChildren();
+        const matches=filtered(filters).sort((a,b)=>filters.sort==="name"
+            ? a.title.localeCompare(b.title,"ru") : b.importedAt-a.importedAt);
+        count.textContent="Тестов: "+matches.length;
+        if (!matches.length) add(list,"p",entries.length ? "Ничего не найдено." : "Импортируйте файл, чтобы добавить тест в библиотеку.","muted");
+        for (const entry of matches) {
+            const row=button(list,null,async ()=>{
+                if (row.disabled) return;
+                row.disabled=true;
+                try {
+                    const record=await libraryTests.get(entry.id);
+                    if (row.isConnected && record) showDetails(record.test,showTests);
+                } catch {
+                    if (row.isConnected) showFileStatus(hint,"Не удалось открыть сохранённый тест.",true);
+                } finally {row.disabled=false;}
+            },"library-entry");
+            const status=statusOf(entry);
+            icon(add(row,"span",null,"tile-icon"),"file");
+            const detail=add(row,"span",null,"tile-body");
+            add(detail,"strong",entry.title);
+            add(detail,"span",entry.count+" заданий · "+entry.format,"muted");
+            add(detail,"span",{new:"Новый",active:"В процессе",done:"Пройден"}[status],"library-status "+status);
+            icon(row,"forward");
+        }
+    };
+    for(const [key,label] of Object.entries(libraryStatuses)) {
+        const chip=button(chips,label,()=>{filters.status=key;render();});
+        chip.dataset.status=key;
+    }
+    search.oninput=()=>{filters.query=search.value;render();};
+
+    function editFilters() {
+        libraryFilters.replaceChildren();
+        add(libraryFilters,"h2","Фильтры").id="libraryFilterTitle";
+        const draft={...filters};
+        for(const [key,label,options] of [
+            ["format","Формат файла",[["all","Все форматы"],["MTF","MTF"],["XML","XML"]]],
+            ["sort","Сортировка",[["recent","Сначала новые"],["name","По названию"]]]
+        ]) {
+            const group=add(libraryFilters,"fieldset");
+            add(group,"legend",label);
+            for(const [value,name] of options) {
+                const option=add(group,"label",null,"setting-switch");
+                const input=add(option,"input");
+                input.type="radio";
+                input.name="library-"+key;
+                input.checked=draft[key]===value;
+                input.onchange=()=>{draft[key]=value;apply.textContent="Показать ("+filtered(draft).length+")";};
+                add(option,"span",name);
+            }
+        }
+        const controls=add(libraryFilters,"div",null,"actions");
+        button(controls,"Сбросить",()=>{
+            Object.assign(filters,{format:"all",sort:"recent",status:"all",query:""});
+            search.value="";
+            libraryFilters.close();
+            render();
+        });
+        const apply=button(controls,"Показать ("+filtered(draft).length+")",()=>{
+            Object.assign(filters,draft);
+            libraryFilters.close();
+            render();
+        },"primary");
+        libraryFilters.showModal();
+    }
+
+    try {
+        [entries,history]=await Promise.all([libraryTests.list(),completedTests.read("historyIndex"),initialAttempt]);
+        if (list.isConnected) render();
+    } catch {
+        if (list.isConnected) count.textContent="Библиотека недоступна на этом устройстве.";
+    }
+}
+
+function showFileStatus(hint,message,error) {
+    hint.hidden=false;
+    hint.className="status-line "+(error ? "alert" : "muted");
+    hint.textContent=message;
+}
 
 function fileAction(parent,caption,onOpen,hint,style) {
     const label=add(parent,"label",caption,style);
@@ -436,26 +717,40 @@ function fileAction(parent,caption,onOpen,hint,style) {
     input.setAttribute("aria-label",caption);
     input.onchange=async ()=>{
         const file=input.files[0];
-        if (!file) return;
-        hint.textContent="Открываю "+file.name+"…";
-        hint.className="muted";
-        hint.hidden=false;
-        const fileInputs=[...parent.querySelectorAll("input[type=file]")];
+        input.value="";
+        if (!file || importingFiles) return;
+        importingFiles=true;
+        showFileStatus(hint,"Открываю "+file.name+"…");
+        const fileInputs=[...app.querySelectorAll("input[type=file]")];
         fileInputs.forEach(item=>{item.disabled=true;});
         try {
             if (file.size>64*1024*1024) throw Error("Размер файла превышает 64 МБ.");
-            const test=/\.(mtf|mt)$/i.test(file.name)
-                ? await readMtf(file)
+            const mtf=/[.](mtf|mt)$/i.test(file.name);
+            if (!mtf && !/[.]xml$/i.test(file.name)) throw Error("Выберите файл MTF или XML.");
+            const test=mtf ? await readMtf(file)
                 : readTest(new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer()),file.name);
+            Object.assign(test,{filename:file.name,format:mtf ? "MTF" : "XML"});
+            let duplicate=false;
+            try {
+                test.libraryId=await ocrCacheKey(file);
+                if (test.libraryId) duplicate=await libraryTests.add({id:test.libraryId,title:test.title,
+                    format:test.format,count:test.questions.length,importedAt:Date.now()},test);
+            } catch {delete test.libraryId;}
+            if (!label.isConnected) return;
             onOpen(test);
-            activeOcr?.abort();
-            activeOcr=new AbortController();
-            recognizeTest(test,file,activeOcr.signal).catch(()=>{});
+            if (duplicate || !test.libraryId) {
+                const notice=statusLine(app);
+                const detailsFooter=app.querySelector(".details-actions");
+                detailsFooter?.before(notice);
+                showFileStatus(notice,duplicate ? "Этот файл уже есть в библиотеке." : "Файл открыт. Библиотека недоступна.");
+            }
         } catch(error) {
-            hint.textContent=error.message;
-            hint.className="alert";
-            input.value="";
-        } finally {fileInputs.forEach(item=>{item.disabled=false;});}
+            if (hint.isConnected) showFileStatus(hint,error.message || "Не удалось открыть файл.",true);
+        } finally {
+            importingFiles=false;
+            fileInputs.forEach(item=>{item.disabled=false;});
+            presentUpdateOffer();
+        }
     };
 }
 
@@ -556,10 +851,10 @@ function answerPanel(parent,q) {
         });
     }
 }
-function showDecoded(test) {
-    screen("decoded",showLibrary);
-    button(app,"На главную",showLibrary);
-    add(app,"h1",test.title);
+function showDecoded(test,onBack=showLibrary) {
+    screen("decoded",onBack);
+    topBar(test.title,onBack);
+    queueOcr(test);
     const actions=add(app,"div",null,"actions");
     button(actions,"Пройти тест",()=>startTest(test,()=>showDecoded(test)),"primary");
     test.questions.forEach((q,i)=>{
@@ -580,14 +875,15 @@ function content(parent, parts, description, canZoom=true) {
         const element=add(parent,"div",null,"content-part");
         const refresh=()=>{
             element.replaceChildren();
-            if (part.text) {
+            const recognized=ocrEnabled && part.recognized;
+            if (part.text && (!part.recognized || recognized)) {
                 const block=add(element,"div",part.runs ? null : part.text,part.recognized ? "content ocr-text" : "content");
                 for (const run of part.runs || []) {
                     if (run.position) add(block,run.position==="super" ? "sup" : "sub",run.text);
                     else block.append(document.createTextNode(run.text));
                 }
             }
-            if (!part.image || part.recognized) return;
+            if (!part.image || recognized) return;
             const figure=add(element,"figure",null,"content inline-figure");
             const image=add(figure,"img");
             image.src=part.image;
@@ -598,7 +894,7 @@ function content(parent, parts, description, canZoom=true) {
             };
         };
         refresh();
-        if (part.scan && !part.ocrDone) {
+        if (ocrEnabled && part.scan && !part.ocrDone) {
             const previous=ocrViews.get(part) || [];
             ocrViews.set(part,[...previous.filter(view=>view.element.isConnected),{element,refresh}]);
         }
@@ -691,9 +987,11 @@ function showQuestion(test, answers, index) {
     screen("practice",exit);
     const item=test.questions[index];
     const header=add(app,"header",null,"exam-header");
-    const heading=add(header,"div",null,"exam-heading");
+    const heading=add(header,"div",null,"top-bar exam-heading");
+    iconButton(heading,"back","Выйти из теста",exit);
     add(heading,"h1",test.title);
-    button(heading,"Выйти",exit,"exit-action");
+    const navigator=iconButton(heading,"grid","Все задания",openNavigator);
+    navigator.setAttribute("aria-haspopup","dialog");
     const meta=add(header,"div",null,"exam-meta");
     add(meta,"span","Задание "+(index+1)+" из "+test.questions.length);
     const points=item.points ?? 1;
@@ -704,12 +1002,16 @@ function showQuestion(test, answers, index) {
     progress.max=test.questions.length;
     progress.value=index+1;
     progress.setAttribute("aria-label","Номер задания");
-    const question = add(app,"section",null,"card");
+    const question = add(app,"section",null,"question-section");
     const group=questionGroup(test,item);
     if (group) add(question,"div",group,"category");
-    content(question,item.question,"Условие задания "+(index+1));
-    originalAction(question,item.question);
-    const area = add(app,"section",null,"card");
+    const hasPrompt=item.question.some(part=>part.image || (part.text && !/^\d+[.)]?$/.test(part.text.trim())));
+    question.hidden=!hasPrompt && !group;
+    if (hasPrompt) {
+        content(question,item.question,"Условие задания "+(index+1));
+        originalAction(question,item.question);
+    }
+    const area = add(app,"section",null,"answer-section");
     add(area,"h2",item.values ? "Введите число" : item.order ? "Укажите порядок" : item.prompts ? "Установите соответствие" : item.multiple ? "Выберите варианты" : "Выберите вариант");
     let inputs;
     if (item.values) {
@@ -758,12 +1060,44 @@ function showQuestion(test, answers, index) {
         input.addEventListener(item.values ? "input" : "change",()=>{flushProgress?.();});
     }
     storeProgress(answers,index);
+
+    function openNavigator() {
+        save();
+        questionNav.replaceChildren();
+        const header=add(questionNav,"div",null,"picker-header");
+        add(header,"h2","Все задания").id="questionNavTitle";
+        button(header,"Закрыть",()=>questionNav.close(),"text-action");
+        const done=test.questions.filter((q,i)=>validAnswer(q,answers[i])).length;
+        add(questionNav,"p","Отвечено "+done+" из "+test.questions.length,"muted");
+        const grid=add(questionNav,"div",null,"question-grid");
+        test.questions.forEach((q,i)=>{
+            const answered=validAnswer(q,answers[i]);
+            const status=answered ? "Отвечено" : "Без ответа";
+            const pick=button(grid,(i+1)+(answered ? " ✓" : ""),()=>{
+                questionNav.close();
+                if (i!==index) showQuestion(test,answers,i);
+            },i===index ? "primary" : answered ? "answered" : "");
+            pick.setAttribute("aria-label","Задание "+(i+1)+". "+status+(i===index ? ". Текущее." : "."));
+            if (i===index) pick.setAttribute("aria-current","step");
+        });
+        add(questionNav,"p","✓ Отвечено · Пустая ячейка — без ответа","muted");
+        questionNav.showModal();
+        questionNav.scrollTop=0;
+    }
+
+    function requestFinish() {
+        const skipped=test.questions.filter((q,i)=>!validAnswer(q,answers[i])).length;
+        if (!skipped) {finishAttempt(test,answers);return;}
+        confirmAction("Завершить тест?","Без ответа: "+skipped+" из "+test.questions.length+
+            ". За них будет 0 баллов.","Завершить",()=>finishAttempt(test,answers));
+    }
+
     const footer=add(app,"footer",null,"exam-footer");
     const error=add(footer,"p",null,"alert");
     error.hidden=true;
     error.setAttribute("role","status");
     const controls=add(footer,"div",null,"exam-actions");
-    const prev = button(controls,"Назад",() => {save(); showQuestion(test,answers,index-1);});
+    const prev=iconButton(controls,"back","Предыдущее задание",()=>{save();showQuestion(test,answers,index-1);});
     prev.disabled = index === 0;
     const last = index+1 === test.questions.length;
     button(controls,last ? "Завершить" : "Далее",() => {
@@ -773,10 +1107,16 @@ function showQuestion(test, answers, index) {
             error.hidden=false;
             return;
         }
-        if (last) finishAttempt(test,answers);
+        if (last) requestFinish();
         else showQuestion(test,answers,index+1);
     },"primary");
-    button(footer,"Завершить досрочно",()=>{
+    const extra=add(footer,"div",null,"exam-extra");
+    button(extra,last ? "К списку заданий" : "Пропустить задание",()=>{
+        save();
+        if (last) openNavigator();
+        else showQuestion(test,answers,index+1);
+    },"text-action");
+    button(extra,"Завершить досрочно",()=>{
         save();
         const skipped=test.questions.filter((q,i)=>!validAnswer(q,answers[i])).length;
         confirmAction("Завершить тест досрочно?",skipped
@@ -787,10 +1127,13 @@ function showQuestion(test, answers, index) {
 }
 
 function validAnswer(item,value) {
-    if (item.values) return Number.isFinite(numberFrom(value || ""));
+    if (item.values) return Number.isFinite(numberFrom(String(value ?? "")));
     if (!Array.isArray(value) || !value.length) return false;
-    if (!item.prompts) return true;
-    return value.length===item.prompts.length && value.every(n=>Number.isInteger(n) && n>=0) &&
+    if (!item.prompts) return (item.multiple || value.length===1) &&
+        value.every(n=>Number.isInteger(n) && n>=0 && n<item.choices.length);
+    const limit=item.order ? item.prompts.length : item.targets.length;
+    return value.length===item.prompts.length && item.prompts.every((_,j)=>
+        Number.isInteger(value[j]) && value[j]>=0 && value[j]<limit) &&
         (!item.order || new Set(value).size===value.length);
 }
 
@@ -800,7 +1143,7 @@ function finishAttempt(test,answers) {
     const {exitTo,...saved}=test;
     const evaluation=evaluateAttempt(test,graded);
     const endedAt=Date.now();
-    const summary={title:test.title,endedAt,score:evaluation.score,total:evaluation.total,
+    const summary={title:test.title,endedAt,libraryId:test.libraryId,score:evaluation.score,total:evaluation.total,
         correct:evaluation.results.filter(Boolean).length,count:test.questions.length,
         grade:evaluation.grade?.label || evaluation.grade?.value};
     currentAttempt=null;
@@ -825,8 +1168,7 @@ const pointsFormat=new Intl.NumberFormat("ru",{maximumFractionDigits:2});
 
 async function showHistory() {
     screen("history",showLibrary);
-    button(app,"На главную",showLibrary);
-    add(app,"h1","История прохождений");
+    topBar("История");
     const list=add(app,"div",null,"history-list");
     const status=add(list,"p","Загружаю результаты…","muted");
     status.setAttribute("role","status");
@@ -838,28 +1180,31 @@ async function showHistory() {
             return;
         }
         status.remove();
-        entries.reverse().forEach(entry=>{
-            const row=button(list,entry.title,async ()=>{
-                if (row.disabled) return;
-                row.disabled=true;
-                try {
-                    const record=await completedTests.read("history",entry.id);
-                    if (record && row.isConnected) {
-                        showResult(record.test,record.graded,record.submitted,record.evaluation,showHistory);
-                    }
-                } catch {
-                    if (row.isConnected) add(list,"p","Не удалось открыть сохранённую попытку.","alert");
-                } finally {row.disabled=false;}
-            },"history-entry");
-            const date=add(row,"time",attemptDate.format(entry.endedAt));
-            date.dateTime=new Date(entry.endedAt).toISOString();
-            add(row,"span","Верно "+entry.correct+" из "+entry.count+" · "+pointsFormat.format(entry.score)+
-                " из "+pointsFormat.format(entry.total)+" баллов","muted");
-            if (entry.grade!==undefined) add(row,"span","Оценка "+entry.grade,"history-grade");
-        });
+        entries.reverse().forEach(entry=>historyRow(list,entry,showHistory));
     } catch {
         if (list.isConnected) status.textContent="История недоступна на этом устройстве.";
     }
+}
+
+function historyRow(parent,entry,onBack,style="") {
+    const row=button(parent,null,async ()=>{
+        if (row.disabled) return;
+        row.disabled=true;
+        try {
+            const record=await completedTests.read("history",entry.id);
+            if (record && row.isConnected) showResult(record.test,record.graded,record.submitted,record.evaluation,onBack);
+        } catch {
+            if (row.isConnected) add(parent,"p","Не удалось открыть сохранённую попытку.","alert");
+        } finally {row.disabled=false;}
+    },"history-entry "+style);
+    icon(add(row,"span",null,"tile-icon"),"history");
+    const detail=add(row,"span",null,"tile-body");
+    add(detail,"strong",entry.title);
+    add(detail,"span",pointsFormat.format(entry.score)+" из "+pointsFormat.format(entry.total)+" баллов","muted");
+    const date=add(detail,"time",attemptDate.format(entry.endedAt));
+    date.dateTime=new Date(entry.endedAt).toISOString();
+    if (entry.grade!==undefined) add(detail,"span","Оценка "+entry.grade,"history-grade");
+    add(row,"span",pointsFormat.format(entry.total ? entry.score/entry.total*100 : 0)+"%","tile-score");
 }
 
 function answerComparison(parent,q,answer,ok) {
@@ -924,7 +1269,7 @@ function answerComparison(parent,q,answer,ok) {
     });
 }
 
-function reviewResults(parent,test,answers,results,submitted) {
+function reviewResults(parent,test,answers,results,submitted,initialFilter="all") {
     const section=add(parent,"section",null,"result-review");
     const title=add(section,"h2","Разбор ответов");
     title.id="review-title";
@@ -965,14 +1310,16 @@ function reviewResults(parent,test,answers,results,submitted) {
             for (const item of items) item.details.hidden=type!=="all" && item.status!==type;
             empty.hidden=count!==0;
         });
-        filter.setAttribute("aria-pressed",String(type==="all"));
+        filter.setAttribute("aria-pressed","false");
+        if (type===initialFilter) filter.click();
     }
 }
 
 function evaluateAttempt(test,answers) {
     const results = test.questions.map((q,i) => {
+        if (!validAnswer(q,answers[i])) return false;
         if (q.values) {
-            const answer=numberFrom(answers[i] || "");
+            const answer=numberFrom(String(answers[i] ?? ""));
             return q.range ? answer>=q.range[0] && answer<=q.range[1] : q.values.includes(answer);
         }
         if (q.prompts) return q.key.every((match,j)=>match===answers[i]?.[j]);
@@ -982,12 +1329,12 @@ function evaluateAttempt(test,answers) {
     const scores=test.questions.map((q,i)=>{
         const points=q.points ?? 1;
         if (results[i]) return points;
-        if (!test.partial) return 0;
+        if (!test.partial || !validAnswer(q,answers[i])) return 0;
         if (q.prompts) return points*q.key.filter((match,j)=>match===answers[i]?.[j]).length/q.key.length;
         if (!q.multiple) return 0;
         const correct=q.choices.filter(c=>c.correct).length;
         const selected=answers[i] || [];
-        const truePositive=selected.filter(j=>q.choices[j].correct).length;
+        const truePositive=selected.filter(j=>q.choices[j]?.correct).length;
         const incorrect=selected.length-truePositive;
         return points*Math.max(0,2*truePositive-correct-incorrect)/correct;
     });
@@ -1002,27 +1349,44 @@ function evaluateAttempt(test,answers) {
 function showResult(test,answers,submitted=answers,evaluation=evaluateAttempt(test,answers),onBack=showLibrary) {
     const {results,scores,total,score,percent,grade}=evaluation;
     screen("result",onBack);
-    add(app,"h1",test.title);
-    const card = add(app,"section",null,"card");
-    add(card,"h2","Верно "+results.filter(Boolean).length+" из "+results.length);
-    add(card,"p","Баллы — "+score+" из "+total+" · "+new Intl.NumberFormat("ru",{maximumFractionDigits:1}).format(percent)+"%");
-    if (grade) add(card,"p","Оценка — "+(grade.label || grade.value),"grade");
+    topBar("Результаты",onBack);
+    const card=add(app,"section",null,"result-overview");
+    const circle=add(card,"div",null,"result-circle");
+    circle.style.setProperty("--percent",Math.min(100,Math.max(0,percent))+"%");
+    const center=add(circle,"div",null,"result-circle-center");
+    add(center,"strong",pointsFormat.format(percent)+"%");
+    add(center,"span",pointsFormat.format(score)+" из "+pointsFormat.format(total)+" баллов","muted");
+    add(card,"h2","Тест завершён!");
+    add(card,"p",test.title,"muted");
+    if (grade) add(card,"p","Оценка "+(grade.label || grade.value),"grade");
+    const right=results.filter(Boolean).length;
+    const skipped=test.questions.filter((q,i)=>!validAnswer(q,answers[i])).length;
+    const stats=add(card,"div",null,"result-stats");
+    for (const [label,value,status] of [["Верно",right,"correct"],["Ошибки",results.length-right-skipped,"wrong"],["Пропущено",skipped,"skipped"]]) {
+        const cell=add(stats,"div",null,status);
+        add(cell,"strong",String(value));
+        add(cell,"span",label);
+    }
     const groups=(test.groups || []).filter(g=>test.questions.some(q=>q.group===g.id));
     if (groups.length>1) for (const group of groups) {
         const totals=test.questions.reduce(([earned,max],q,i)=>q.group===group.id
             ? [earned+scores[i],max+(q.points ?? 1)] : [earned,max],[0,0]);
         add(card,"p",group.name+" — "+totals.join(" / "),"muted");
     }
-    reviewResults(app,test,answers,results,submitted);
-    const footer=add(app,"footer",null,"exam-footer result-footer");
-    const controls=add(footer,"div",null,"exam-actions");
-    button(controls,"На главную",showLibrary,"primary");
-    button(controls,"Пройти заново",()=>startTest(test.original || test));
-    button(footer,onBack===showHistory ? "К истории" : "К декодированному тесту",
-        onBack===showHistory ? showHistory : ()=>showDecoded(test.original || test),"finish-early");
+    const actions=add(app,"footer",null,"details-actions result-actions");
+    button(actions,"Разобрать ошибки",()=>{
+        screen("review",()=>showResult(test,answers,submitted,evaluation,onBack));
+        topBar("Разбор ответов",backAction);
+        queueOcr(test.original || test);
+        reviewResults(app,test,answers,results,submitted,results.length-right-skipped ? "wrong" : skipped ? "skipped" : "all");
+        button(app,"На главную",showLibrary,"text-action");
+    },"primary");
+    button(actions,"Пройти заново",()=>startTest(test.original || test));
+    button(actions,"На главную",showLibrary,"text-action");
     window.scrollTo(0,0);
     return card;
 }
 document.querySelector("#closeZoom").onclick = () => dialog.close();
+for(const modal of document.querySelectorAll("dialog")) modal.addEventListener("close",presentUpdateOffer);
 showLibrary();
 if (window.AndroidUpdates) window.AndroidUpdates.check(true);

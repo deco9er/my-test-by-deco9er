@@ -12,7 +12,7 @@ $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($
 Push-Location $PSScriptRoot
 try {
     New-Item -ItemType Directory -Force obj/classes,obj/dex,obj/staging | Out-Null
-    Copy-Item assets/index.html,assets/progress.js,assets/quiz.js,assets/mtf.js,assets/ocr.js,assets/ocr-data.js,assets/ocr-simd.js,assets/ocr-legacy.js,assets/mytest.png obj/staging
+    Copy-Item assets/index.html,assets/design.css,assets/progress.js,assets/quiz.js,assets/mtf.js,assets/ocr.js,assets/ocr-data.js,assets/ocr-simd.js,assets/ocr-legacy.js,assets/mytest.png obj/staging
     Invoke-Checked "$sdk/aapt.exe" @('package','-f','-M','AndroidManifest.xml','-S','res','-A','obj/staging','-I',$android,'-F','obj/base.apk')
     Invoke-Checked "$env:JAVA_HOME/bin/javac.exe" @('--release','8','-encoding','UTF-8','-classpath',$android,'-d','obj/classes','src/MainActivity.java','src/UpdateApkProvider.java')
     $classes = @(Get-ChildItem obj/classes -Recurse -Filter *.class | ForEach-Object FullName)

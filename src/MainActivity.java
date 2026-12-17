@@ -3,6 +3,9 @@ package net.local.physicstrainer;
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
+import android.graphics.Color;
+import android.view.View;
+import android.view.WindowManager;
 import android.os.Bundle;
 import android.os.Build;
 import android.content.pm.PackageInfo;
@@ -47,8 +50,9 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(0xFF232127);
-        getWindow().setNavigationBarColor(0xFF232127);
+        getWindow().setStatusBarColor(0xFFF8F9FF);
+        getWindow().setNavigationBarColor(0xFFEFF0F8);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 
         view = new WebView(this);
         view.getSettings().setJavaScriptEnabled(true);
@@ -86,6 +90,46 @@ public final class MainActivity extends Activity {
     }
 
     private final class ReleaseUpdates {
+        @JavascriptInterface public void theme(String surface, String navigation, boolean dark) {
+            runOnUiThread(() -> {
+                try {
+                    view.getRootView().setBackgroundColor(Color.parseColor(surface));
+                    getWindow().setStatusBarColor(Color.parseColor(surface));
+                    getWindow().setNavigationBarColor(Color.parseColor(navigation));
+                } catch (IllegalArgumentException ignored) {
+                    int fallback = dark ? 0xFF121318 : 0xFFF8F9FF;
+                    getWindow().setStatusBarColor(fallback);
+                    getWindow().setNavigationBarColor(fallback);
+                }
+                View decor = getWindow().getDecorView();
+                int lightBars = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                int flags = decor.getSystemUiVisibility() & ~lightBars;
+                decor.setSystemUiVisibility(dark ? flags : flags | lightBars);
+            });
+        }
+
+        @JavascriptInterface public void report(String channel) {
+            final String contact;
+            final Intent intent;
+            if ("email".equals(channel)) {
+                contact = "deco9er@proton.me";
+                intent = new Intent(Intent.ACTION_SENDTO,
+                        Uri.parse("mailto:" + contact + "?subject=MyTest%20-%20bug%20report"));
+            } else if ("telegram".equals(channel)) {
+                contact = "@predldeco9erbot";
+                intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/predldeco9erbot"));
+            } else {
+                return;
+            }
+            runOnUiThread(() -> {
+                try {
+                    startActivity(intent);
+                } catch (android.content.ActivityNotFoundException e) {
+                    view.evaluateJavascript("window.onReportUnavailable?.(" + JSONObject.quote(contact) + ")", null);
+                }
+            });
+        }
+
         @JavascriptInterface public void check(boolean automatic) {
             if (!checking.compareAndSet(false, true)) return;
             new Thread(() -> {

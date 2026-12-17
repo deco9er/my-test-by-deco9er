@@ -202,10 +202,10 @@ function readableRasterText({text,confidence,latinGlyph}) {
     return prose || label ? clean : "";
 }
 
-async function recognizeTest(test,file,signal) {
+async function recognizeTest(test,key,signal) {
     if (!globalThis.Worker || !globalThis.DecompressionStream) return;
     function candidates(parts) {
-        const existing=parts.map(part=>part.text || "").join(" ").trim();
+        const existing=parts.map(part=>part.recognized ? "" : part.text || "").join(" ").trim();
         const numberedLabel=/^(?:(?:вопрос|задание|question|exercise|task)\s*)?\d+[.)]?$/iu.test(existing);
         return /\p{L}/u.test(existing) && !numberedLabel ? [] : parts.filter(p=>p.scan);
     }
@@ -215,12 +215,12 @@ async function recognizeTest(test,file,signal) {
             .flatMap(candidates))
     ])];
     if (!scans.length) return;
-    const key=await ocrCacheKey(file).catch(()=>null);
     if (signal.aborted) return;
     const saved=key && ocrCache[key];
     const results=saved?.length===scans.length ? saved.slice() : Array(scans.length).fill(null);
     const queue=[];
     scans.forEach((part,index)=>{
+        if (part.ocrDone) return;
         if (typeof results[index]==="string") displayOcr(part,results[index]);
         else queue.push({part,index});
     });
@@ -228,6 +228,7 @@ async function recognizeTest(test,file,signal) {
         if (signal.aborted) return;
         const {part,index}=queue[i];
         const text=await verifiedRasterText(part);
+        if (signal.aborted) return;
         if (!text) continue;
         results[index]=text;
         displayOcr(part,text);
@@ -273,6 +274,7 @@ async function recognizeTest(test,file,signal) {
                     const raster=await rasterGray(part);
                     if (signal.aborted) break;
                     const result=await exchange(raster,raster.glyphImage ? [raster.image,raster.glyphImage] : [raster.image]);
+                    if (signal.aborted) break;
                     results[index]=readableRasterText(result);
                     displayOcr(part,results[index]);
                 } catch {

@@ -199,11 +199,14 @@ legend {font-size:.92rem;font-weight:650;margin-bottom:8px}
 #updateOffer .actions {justify-content:flex-end}
 #updateOfferStatus {margin:10px 0 0}
 </style>
+<link rel="stylesheet" href="design.css">
 </head>
 <body>
 <main id="app"></main>
-<dialog id="appearance" aria-labelledby="appearance-title">
-    <div class="settings-header"><h2 id="appearance-title">Настройки</h2><button type="button" id="closeAppearance" aria-label="Закрыть настройки">Готово</button></div>
+<nav id="mainNav" class="main-nav" aria-label="Разделы приложения" hidden></nav>
+<section id="appearance" class="settings-content" aria-label="Параметры приложения" hidden>
+<details class="setting-card setting-details">
+    <summary><span class="tile-icon" data-settings-icon="settings"></span><span class="tile-body"><strong>Оформление</strong><span class="muted" id="themeSummary"></span></span></summary>
     <fieldset><legend>Тема</legend><div class="modes">
         <label><input type="radio" name="theme-mode" value="system">Системная</label>
         <label><input type="radio" name="theme-mode" value="light">Светлая</label>
@@ -211,19 +214,39 @@ legend {font-size:.92rem;font-weight:650;margin-bottom:8px}
     </div></fieldset>
     <fieldset><legend>Акцентный цвет</legend><div class="palettes" id="palettes"></div></fieldset>
     <label class="custom">Свой цвет <input type="color" id="customColor"></label>
-<section class="update-settings" aria-label="Обновление приложения">
-    <button type="button" id="checkUpdate">Проверить обновления</button>
-    <p id="updateStatus" class="muted" role="status" hidden></p>
-    <button type="button" id="downloadUpdate" class="primary" hidden>Установить обновление</button>
+</details>
+<details class="setting-card setting-details">
+    <summary><span class="tile-icon" data-settings-icon="history"></span><span class="tile-body"><strong>Обновления</strong><span class="muted">Проверить обновления</span></span></summary>
+    <div class="update-settings">
+        <button type="button" id="checkUpdate">Проверить обновления</button>
+        <p id="updateStatus" class="muted" role="status" hidden></p>
+        <button type="button" id="downloadUpdate" class="primary" hidden>Установить обновление</button>
+    </div>
+</details>
+<section class="setting-card">
+    <h2>Тестирование</h2>
+    <label class="setting-switch"><span>Распознавать текст на изображениях</span><input type="checkbox" role="switch" id="ocrEnabled" aria-describedby="ocrHint"></label>
+    <p id="ocrHint" class="muted">Работает на устройстве. При выключении показываются исходные изображения.</p>
+    <label class="setting-switch"><span>Перемешивать задания и варианты</span><input type="checkbox" role="switch" id="shuffleEnabled"></label>
 </section>
-</dialog>
+<details class="setting-card setting-details">
+    <summary><span class="tile-icon" data-settings-icon="file"></span><span class="tile-body"><strong>О приложении</strong><span class="muted">My test by deco9er · 1.6.0</span></span></summary>
+    <div class="about-content">
+    <h3>Сообщить об ошибке</h3>
+    <div class="report-actions"><button type="button" id="reportEmail" class="tonal">Почта</button><button type="button" id="reportTelegram" class="tonal">Telegram</button></div>
+    <p id="reportStatus" class="muted" role="status" hidden></p>
+    </div>
+</details>
+</section>
+<dialog id="questionNav" class="bottom-sheet" aria-labelledby="questionNavTitle"></dialog>
+<dialog id="libraryFilters" class="bottom-sheet" aria-labelledby="libraryFilterTitle"></dialog>
 <dialog id="leaveAttempt" aria-labelledby="leaveTitle">
 <h2 id="leaveTitle"></h2>
 <p id="leaveMessage"></p>
 <div class="actions"><button type="button" id="leaveCancel">Отмена</button><button type="button" id="leaveConfirm" class="primary">Подтвердить</button></div>
 </dialog>
 <dialog id="updateOffer" aria-labelledby="updateOfferTitle">
-<h2 id="updateOfferTitle">Обновить приложение?</h2>
+<h2 id="updateOfferTitle">Доступно обновление</h2>
 <p id="updateOfferVersion" class="muted"></p>
 <div id="updateOfferCommit" class="release-commit"></div>
 <p id="updateOfferStatus" class="muted" role="status" hidden></p>
