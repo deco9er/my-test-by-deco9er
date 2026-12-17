@@ -301,11 +301,37 @@ const checkUpdate=document.querySelector("#checkUpdate");
 const updateStatus=document.querySelector("#updateStatus");
 const downloadUpdate=document.querySelector("#downloadUpdate");
 
-window.onReleaseCheck=(message,available)=>{
+const updateOffer=document.querySelector("#updateOffer");
+const offerInstall=document.querySelector("#updateOfferInstall");
+const offerStatus=document.querySelector("#updateOfferStatus");
+let queuedOffer=null;
+let installingUpdate=false;
+
+function presentUpdateOffer() {
+    if (!queuedOffer || app.dataset.screen!=="home" || document.querySelector("dialog[open]")) return;
+    const {version,commit,notes}=queuedOffer;
+    queuedOffer=null;
+    document.querySelector("#updateOfferVersion").textContent="Версия "+version;
+    document.querySelector("#updateOfferCommit").textContent=commit || notes || "Обновление доступно.";
+    offerStatus.hidden=true;
+    offerInstall.disabled=false;
+    updateOffer.showModal();
+}
+
+window.onReleaseCheck=(message,available,offer)=>{
     checkUpdate.disabled=false;
     updateStatus.hidden=false;
     updateStatus.textContent=message;
     downloadUpdate.hidden=!available;
+    if (offer) {
+        queuedOffer=offer;
+        presentUpdateOffer();
+    } else if (updateOffer.open && installingUpdate) {
+        offerStatus.hidden=false;
+        offerStatus.textContent=message;
+        offerInstall.disabled=!available;
+        if (available) installingUpdate=false;
+    }
 };
 
 checkUpdate.onclick=()=>{
@@ -317,9 +343,17 @@ checkUpdate.onclick=()=>{
     updateStatus.hidden=false;
     updateStatus.textContent="Проверяю…";
     downloadUpdate.hidden=true;
-    window.AndroidUpdates.check();
+    window.AndroidUpdates.check(false);
 };
 downloadUpdate.onclick=()=>window.AndroidUpdates?.download();
+document.querySelector("#updateOfferLater").onclick=()=>updateOffer.close();
+offerInstall.onclick=()=>{
+    installingUpdate=true;
+    offerInstall.disabled=true;
+    window.AndroidUpdates?.download();
+};
+updateOffer.addEventListener("close",()=>{installingUpdate=false;});
+appearance.addEventListener("close",presentUpdateOffer);
 themeMedia.addEventListener("change",applyAppearance);
 applyAppearance();
 
@@ -390,6 +424,7 @@ function showLibrary() {
         shuffleAnswers=checkbox.checked;
         try {localStorage.setItem("mytest-shuffle",String(shuffleAnswers));} catch {}
     };
+    presentUpdateOffer();
 }
 
 let activeOcr;
@@ -625,7 +660,7 @@ function choiceField(parent,item,j,picked) {
         content(prompt,item.prompts[j],"Элемент "+(j+1),false);
         const options=pickerDialog.querySelector(".picker-options");
         options.replaceChildren();
-        options.classList.toggle("positions",item.order);
+        options.classList.toggle("positions",item.order===true);
         for (let n=0;n<limit;n++) {
             const option=button(options,"",()=>choose(String(n)),item.order ? "picker-option positions-only" : "picker-option");
             const selected=input.value===String(n);
@@ -990,4 +1025,4 @@ function showResult(test,answers,submitted=answers,evaluation=evaluateAttempt(te
 }
 document.querySelector("#closeZoom").onclick = () => dialog.close();
 showLibrary();
-
+if (window.AndroidUpdates) window.AndroidUpdates.check(true);

@@ -32,13 +32,15 @@ public final class MainActivity extends Activity {
     private static final int UPDATE_PERMISSION = 2;
     private ValueCallback<Uri[]> pendingSelection;
     private static final String APP_PAGE = "file:///android_asset/index.html";
-    private static final String RELEASE_API =
-            "https://api.github.com/repos/deco9er/my-test-by-deco9er/releases/latest";
+    private static final String GITHUB_API =
+            "https://api.github.com/repos/deco9er/my-test-by-deco9er";
+    private static final String RELEASE_API = GITHUB_API + "/releases/latest";
     private static final String RELEASE_DOWNLOAD =
             "https://github.com/deco9er/my-test-by-deco9er/releases/download/";
     private static final String APK_NAME = UpdateApkProvider.APK;
     private static final int MAX_APK = 64 * 1024 * 1024;
     private final AtomicBoolean downloading = new AtomicBoolean();
+    private final AtomicBoolean checking = new AtomicBoolean();
     private volatile String downloadedUrl;
     private volatile String downloadUrl;
     private WebView view;
@@ -84,11 +86,12 @@ public final class MainActivity extends Activity {
     }
 
     private final class ReleaseUpdates {
-        @JavascriptInterface public void check() {
+        @JavascriptInterface public void check(boolean automatic) {
+            if (!checking.compareAndSet(false, true)) return;
             new Thread(() -> {
                 downloadUrl = null;
                 try {
-                    JSONObject release = latestRelease();
+                    JSONObject release = githubJson(RELEASE_API);
                     String current = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                     String tag = release.getString("tag_name");
                     String version = tag.startsWith("v") ? tag.substring(1) : tag;
@@ -103,13 +106,16 @@ public final class MainActivity extends Activity {
                         if (APK_NAME.equals(asset.optString("name"))
                                 && expected.equals(asset.optString("browser_download_url"))) {
                             downloadUrl = expected;
-                            updateStatus("Доступна версия " + version + ".", true);
+                            JSONObject offer = automatic ? updateOffer(release, tag, version) : null;
+                            updateStatus("Доступна версия " + version + ".", true, offer);
                             return;
                         }
                     }
                     updateStatus("Новая версия опубликована, но APK ещё недоступен.", false);
                 } catch (Exception e) {
                     updateStatus("Не удалось проверить обновления. Попробуйте позже.", false);
+                } finally {
+                    checking.set(false);
                 }
             }, "release-check").start();
         }
@@ -220,17 +226,37 @@ public final class MainActivity extends Activity {
         throw new IOException("Too many download redirects");
     }
 
+    private static JSONObject updateOffer(JSONObject release, String tag, String version) throws Exception {
+        JSONObject offer = new JSONObject();
+        offer.put("version", version);
+        offer.put("notes", release.optString("body"));
+        try {
+            JSONObject data = githubJson(GITHUB_API + "/commits/" + tag);
+            offer.put("commit", data.getJSONObject("commit").optString("message"));
+        } catch (Exception ignored) {
+            // Release notes are available even if the commit lookup fails.
+        }
+        return offer;
+    }
+
     private void updateStatus(String message, boolean available) {
+        updateStatus(message, available, null);
+    }
+
+    private void updateStatus(String message, boolean available, JSONObject offer) {
+        String encodedOffer = offer == null ? "null" : offer.toString();
         runOnUiThread(() -> {
             if (!isFinishing() && !isDestroyed() && APP_PAGE.equals(view.getUrl())) {
                 view.evaluateJavascript("window.onReleaseCheck(" + JSONObject.quote(message)
-                        + "," + available + ")", null);
+                        + "," + available + "," + encodedOffer + ")", null);
             }
         });
     }
 
-    private static JSONObject latestRelease() throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(RELEASE_API).openConnection();
+    private static JSONObject githubJson(String endpoint) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(endpoint).openConnection();
+        connection.setUseCaches(false);
+        connection.setRequestProperty("Cache-Control", "no-cache");
         connection.setConnectTimeout(8000);
         connection.setReadTimeout(8000);
         connection.setInstanceFollowRedirects(false);

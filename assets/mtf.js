@@ -77,7 +77,7 @@ function rtfContent(rtf) {
         if (Number(match[2])===2 && /\bSymbol\b/i.test(match[3])) symbolFonts.add(font);
     }
     const defaultFont=Number(rtf.match(/\\deff(\d+)/)?.[1] || 0);
-    let state={hide:false, uc:1, page:1252, position:"", font:defaultFont};
+    let state={hide:false, uc:1, page:1252, language:0, position:"", font:defaultFont};
     const stack=[];
     let fallback=0;
     const skipDest=new Set(["fonttbl","colortbl","stylesheet","info","object","pict","objdata","filetbl","listtable","listoverridetable","generator"]);
@@ -86,7 +86,8 @@ function rtfContent(rtf) {
         if (symbolFonts.has(state.font)) return symbolGlyphs.get(isByte && value<128 ? String.fromCharCode(value) : value)
             ?? (isByte ? String.fromCharCode(value) : value);
         if (!isByte) return value;
-        const decoder=charset===204 || charset!==0 && state.page===1251 ? cp1251 : latin;
+        // ANSI font charset 0 inherits the document code page.
+        const decoder=charset===204 || state.page===1251 || state.language===1049 ? cp1251 : latin;
         return decoder.decode(Uint8Array.of(value));
     }
     function write(value) {
@@ -121,6 +122,7 @@ function rtfContent(rtf) {
         }
         else if (word==="uc") state.uc=Number(num);
         else if (word==="ansicpg") state.page=Number(num);
+        else if (word==="lang") state.language=Number(num);
         else if (word==="f") state.font=Number(num);
         else if (word==="super" || word==="sub") state.position=word;
         else if (word==="up" || word==="dn") state.position=num==="0" ? "" : word==="up" ? "super" : "sub";
